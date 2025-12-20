@@ -22,6 +22,7 @@ type Model struct {
 	dashboard DashboardModel
 	appDetail AppDetailModel
 	logViewer LogViewerModel
+	rollback  RollbackModel
 
 	// Overlay state
 	overlay    OverlayState
@@ -42,6 +43,10 @@ type Model struct {
 
 	// Pending deploy app name (for deployment)
 	pendingDeployApp string
+
+	// Pending rollback info (for rollback confirmation)
+	pendingRollbackApp      string
+	pendingRollbackVersion  string
 
 	// Current deployment (for tracking status)
 	currentDeployment *api.Deployment
@@ -206,6 +211,30 @@ func (m Model) deployApp(appName string, buildType api.BuildType) tea.Cmd {
 	}
 }
 
+// rollbackApp triggers a rollback for an application via the API.
+func (m Model) rollbackApp(appName string, version string) tea.Cmd {
+	return func() tea.Msg {
+		if m.apiClient == nil {
+			return rollbackErrorMsg{
+				err: &api.CLIError{
+					Code:    api.ErrConnection,
+					Message: "API client not initialized",
+				},
+				appName: appName,
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		deployment, err := m.apiClient.Rollback(ctx, appName, version)
+		if err != nil {
+			return rollbackErrorMsg{err: err, appName: appName}
+		}
+		return rollbackStartedMsg{deployment: deployment, appName: appName}
+	}
+}
+
 // Update handles messages for the main TUI model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
@@ -269,6 +298,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.helpBar.SetItems(LogViewerHelpItems())
 		return m, m.logViewer.Init()
 
+	case openRollbackViewMsg:
+		// Navigate to rollback view
+		m.pushViewHistory()
+		m.viewState = ViewRollback
+		m.rollback = NewRollbackModel(msg.appName, m.apiClient)
+		m.helpBar.SetItems(RollbackViewHelpItems())
+		return m, m.rollback.Init()
+
 	case backToDashboardMsg, backFromLogsMsg:
 		// Navigate back to dashboard
 		m.viewState = ViewDashboard
@@ -278,6 +315,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.dashboard.loading = true
 		m.dashboard.err = nil
 		return m, tea.Batch(m.dashboard.spinner.Tick, m.dashboard.loadApps())
+
+	case backFromRollbackMsg:
+		// Navigate back from rollback view
+		return m.goBack()
 
 	case openCreateAppFormMsg:
 		// Open create app form overlay
@@ -389,6 +430,46 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.dashboard.err = nil
 		return m, tea.Batch(m.toast.Init(), m.dashboard.spinner.Tick, m.dashboard.loadApps())
 
+	case rollbackSelectedMsg:
+		// Open rollback confirmation dialog
+		m.overlay = OverlayRollbackConfirm
+		m.pendingRollbackApp = msg.appName
+		m.pendingRollbackVersion = msg.version
+		m.dialog = NewConfirmDialog(
+			"Confirm Rollback",
+			"Are you sure you want to rollback '"+msg.appName+"' to version '"+msg.version+"'?",
+		)
+		return m, nil
+
+	case rollbackStartedMsg:
+		// Rollback started - show info toast
+		m.loading = false
+		m.pendingRollbackApp = ""
+		m.pendingRollbackVersion = ""
+		m.toast = NewInfoToast("Rollback started for '" + msg.appName + "'")
+		// Go back to app detail and refresh
+		backModel, _ := m.goBack()
+		updatedModel := backModel.(Model)
+		// Refresh the app detail view if we're back there
+		if updatedModel.viewState == ViewAppDetail {
+			updatedModel.appDetail.loading = true
+			updatedModel.appDetail.err = nil
+			return updatedModel, tea.Batch(updatedModel.toast.Init(), updatedModel.appDetail.spinner.Tick, updatedModel.appDetail.loadServices())
+		}
+		return updatedModel, updatedModel.toast.Init()
+
+	case rollbackErrorMsg:
+		// Rollback failed - show error toast
+		m.loading = false
+		m.pendingRollbackApp = ""
+		m.pendingRollbackVersion = ""
+		errMsg := "Failed to rollback application"
+		if msg.err != nil {
+			errMsg = msg.err.Error()
+		}
+		m.toast = NewErrorToast(errMsg)
+		return m, m.toast.Init()
+
 	case ToastDismissedMsg:
 		// Toast already handled above
 		return m, tea.Batch(cmds...)
@@ -414,6 +495,11 @@ func (m Model) forwardToCurrentView(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ViewLogs:
 		newLogViewer, cmd := m.logViewer.Update(msg)
 		m.logViewer = newLogViewer.(LogViewerModel)
+		return m, cmd
+
+	case ViewRollback:
+		newRollback, cmd := m.rollback.Update(msg)
+		m.rollback = newRollback.(RollbackModel)
 		return m, cmd
 	}
 
@@ -498,6 +584,27 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 		} else if m.dialog.IsCancelled() {
 			m.overlay = OverlayNone
 			m.pendingDeleteApp = ""
+		}
+		if cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
+
+	case OverlayRollbackConfirm:
+		// Rollback confirmation dialog
+		newDialog, cmd := m.dialog.Update(msg)
+		m.dialog = newDialog
+		if m.dialog.IsConfirmed() {
+			// Trigger rollback API call
+			if m.pendingRollbackApp != "" && m.pendingRollbackVersion != "" {
+				m.loading = true
+				cmds = append(cmds, m.rollbackApp(m.pendingRollbackApp, m.pendingRollbackVersion))
+			}
+			m.overlay = OverlayNone
+		} else if m.dialog.IsCancelled() {
+			m.overlay = OverlayNone
+			m.pendingRollbackApp = ""
+			m.pendingRollbackVersion = ""
 		}
 		if cmd != nil {
 			cmds = append(cmds, cmd)
@@ -604,6 +711,8 @@ func (m Model) View() string {
 		baseView = m.appDetail.View()
 	case ViewLogs:
 		baseView = m.logViewer.View()
+	case ViewRollback:
+		baseView = m.rollback.View()
 	default:
 		baseView = m.dashboard.View()
 	}
@@ -641,7 +750,7 @@ func (m Model) renderOverlay() string {
 		return m.renderHelpOverlay()
 	case OverlayCreateApp, OverlayDeploy, OverlayAddSecret:
 		return m.form.View()
-	case OverlayDeleteApp, OverlayRestartConfirm, OverlayDeleteSecret:
+	case OverlayDeleteApp, OverlayRestartConfirm, OverlayDeleteSecret, OverlayRollbackConfirm:
 		return m.dialog.View()
 	case OverlayScale:
 		return m.selectList.View()
@@ -885,4 +994,34 @@ func (m *Model) ShowErrorToast(message string) tea.Cmd {
 // ShowInfoToast displays an info toast.
 func (m *Model) ShowInfoToast(message string) tea.Cmd {
 	return m.ShowToast(NewInfoToast(message))
+}
+
+// GetRollback returns the rollback model (for testing).
+func (m Model) GetRollback() RollbackModel {
+	return m.rollback
+}
+
+// SetRollback sets the rollback model (for testing).
+func (m *Model) SetRollback(rollback RollbackModel) {
+	m.rollback = rollback
+}
+
+// GetPendingRollbackApp returns the pending rollback app name (for testing).
+func (m Model) GetPendingRollbackApp() string {
+	return m.pendingRollbackApp
+}
+
+// SetPendingRollbackApp sets the pending rollback app name (for testing).
+func (m *Model) SetPendingRollbackApp(appName string) {
+	m.pendingRollbackApp = appName
+}
+
+// GetPendingRollbackVersion returns the pending rollback version (for testing).
+func (m Model) GetPendingRollbackVersion() string {
+	return m.pendingRollbackVersion
+}
+
+// SetPendingRollbackVersion sets the pending rollback version (for testing).
+func (m *Model) SetPendingRollbackVersion(version string) {
+	m.pendingRollbackVersion = version
 }
