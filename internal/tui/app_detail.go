@@ -50,6 +50,19 @@ type servicesLoadedMsg struct {
 // backToDashboardMsg signals navigation back to the dashboard.
 type backToDashboardMsg struct{}
 
+// openScaleServiceFormMsg signals to open the scale service form.
+type openScaleServiceFormMsg struct {
+	appName     string
+	serviceName string
+	replicas    int
+}
+
+// openRestartServiceDialogMsg signals to open the restart service confirmation dialog.
+type openRestartServiceDialogMsg struct {
+	appName     string
+	serviceName string
+}
+
 // NewAppDetail creates a new app detail model.
 func NewAppDetail(app *api.App, client api.Client) AppDetailModel {
 	s := spinner.New()
@@ -191,17 +204,34 @@ func (m AppDetailModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "R":
-		// Refresh services (shift+r)
-		m.loading = true
-		m.err = nil
-		return m, tea.Batch(m.spinner.Tick, m.loadServices())
+		// Restart service (shift+r) - open confirmation dialog
+		if len(m.services) > 0 && m.cursor < len(m.services) && m.app != nil {
+			svc := m.services[m.cursor]
+			return m, func() tea.Msg {
+				return openRestartServiceDialogMsg{
+					appName:     m.app.Name,
+					serviceName: svc.Name,
+				}
+			}
+		}
+		return m, nil
 
 	case "s":
-		// Scale service (placeholder - would need input dialog)
+		// Scale service - open scale form
+		if len(m.services) > 0 && m.cursor < len(m.services) && m.app != nil {
+			svc := m.services[m.cursor]
+			return m, func() tea.Msg {
+				return openScaleServiceFormMsg{
+					appName:     m.app.Name,
+					serviceName: svc.Name,
+					replicas:    svc.Replicas,
+				}
+			}
+		}
 		return m, nil
 
 	case "x":
-		// Restart service
+		// Restart service (legacy key, kept for compatibility)
 		if len(m.services) > 0 && m.cursor < len(m.services) {
 			return m, m.restartService(m.services[m.cursor].Name)
 		}
