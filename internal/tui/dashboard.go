@@ -2,33 +2,345 @@
 package tui
 
 import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/narvanalabs/narvana-cli/internal/api"
+)
+
+// ViewState represents the current view in the TUI.
+type ViewState int
+
+const (
+	ViewDashboard ViewState = iota
+	ViewAppDetail
+	ViewLogs
 )
 
 // DashboardModel represents the main TUI dashboard.
 type DashboardModel struct {
-	style lipgloss.Style
+	apps      []api.App
+	cursor    int
+	loading   bool
+	err       error
+	width     int
+	height    int
+	apiClient api.Client
+	spinner   spinner.Model
+	viewState ViewState
+
+	// Styles
+	titleStyle       lipgloss.Style
+	headerStyle      lipgloss.Style
+	selectedStyle    lipgloss.Style
+	normalStyle      lipgloss.Style
+	statusRunning    lipgloss.Style
+	statusDeploying  lipgloss.Style
+	statusStopped    lipgloss.Style
+	statusFailed     lipgloss.Style
+	helpStyle        lipgloss.Style
+	errorStyle       lipgloss.Style
+}
+
+// appsLoadedMsg is sent when apps are loaded from the API.
+type appsLoadedMsg struct {
+	apps []api.App
+	err  error
 }
 
 // NewDashboard creates a new dashboard model.
-func NewDashboard() DashboardModel {
+func NewDashboard(client api.Client) DashboardModel {
+	s := spinner.New()
+	s.Spinner = spinner.Dot
+	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("205"))
+
 	return DashboardModel{
-		style: lipgloss.NewStyle(),
+		apps:      []api.App{},
+		cursor:    0,
+		loading:   true,
+		apiClient: client,
+		spinner:   s,
+		viewState: ViewDashboard,
+
+		// Initialize styles
+		titleStyle: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("205")).
+			MarginBottom(1),
+		headerStyle: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("240")).
+			BorderBottom(true).
+			BorderStyle(lipgloss.NormalBorder()).
+			BorderForeground(lipgloss.Color("240")),
+		selectedStyle: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("229")).
+			Background(lipgloss.Color("57")),
+		normalStyle: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("252")),
+		statusRunning: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("42")),
+		statusDeploying: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("214")),
+		statusStopped: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("245")),
+		statusFailed: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("196")),
+		helpStyle: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("241")).
+			MarginTop(1),
+		errorStyle: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("196")).
+			Bold(true),
 	}
 }
 
+
 // Init initializes the dashboard model.
 func (m DashboardModel) Init() tea.Cmd {
-	return nil
+	return tea.Batch(m.spinner.Tick, m.loadApps())
+}
+
+// loadApps fetches applications from the API.
+func (m DashboardModel) loadApps() tea.Cmd {
+	return func() tea.Msg {
+		if m.apiClient == nil {
+			return appsLoadedMsg{apps: []api.App{}, err: nil}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		apps, err := m.apiClient.ListApps(ctx)
+		return appsLoadedMsg{apps: apps, err: err}
+	}
 }
 
 // Update handles messages for the dashboard.
 func (m DashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		return m.handleKeyPress(msg)
+
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		return m, nil
+
+	case appsLoadedMsg:
+		m.loading = false
+		if msg.err != nil {
+			m.err = msg.err
+		} else {
+			m.apps = msg.apps
+			// Reset cursor if it's out of bounds
+			if m.cursor >= len(m.apps) && len(m.apps) > 0 {
+				m.cursor = len(m.apps) - 1
+			}
+		}
+		return m, nil
+
+	case spinner.TickMsg:
+		var cmd tea.Cmd
+		m.spinner, cmd = m.spinner.Update(msg)
+		return m, cmd
+	}
+
 	return m, nil
 }
 
+// handleKeyPress processes keyboard input.
+func (m DashboardModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "q", "ctrl+c":
+		return m, tea.Quit
+
+	case "j", "down":
+		if len(m.apps) > 0 && m.cursor < len(m.apps)-1 {
+			m.cursor++
+		}
+		return m, nil
+
+	case "k", "up":
+		if m.cursor > 0 {
+			m.cursor--
+		}
+		return m, nil
+
+	case "enter":
+		// Navigate to app detail view (to be implemented in task 12)
+		return m, nil
+
+	case "d":
+		// Initiate deployment (to be implemented in task 12)
+		return m, nil
+
+	case "l":
+		// Open log viewer (to be implemented in task 12)
+		return m, nil
+
+	case "r":
+		// Refresh the app list
+		m.loading = true
+		m.err = nil
+		return m, tea.Batch(m.spinner.Tick, m.loadApps())
+	}
+
+	return m, nil
+}
+
+
 // View renders the dashboard.
 func (m DashboardModel) View() string {
-	return "Narvana Dashboard"
+	var b strings.Builder
+
+	// Title
+	b.WriteString(m.titleStyle.Render("🚀 Narvana Dashboard"))
+	b.WriteString("\n\n")
+
+	// Loading state
+	if m.loading {
+		b.WriteString(m.spinner.View())
+		b.WriteString(" Loading applications...")
+		return b.String()
+	}
+
+	// Error state
+	if m.err != nil {
+		b.WriteString(m.errorStyle.Render("Error: " + m.err.Error()))
+		b.WriteString("\n\n")
+		b.WriteString(m.helpStyle.Render("Press 'r' to retry, 'q' to quit"))
+		return b.String()
+	}
+
+	// Empty state
+	if len(m.apps) == 0 {
+		b.WriteString("No applications found.\n\n")
+		b.WriteString(m.helpStyle.Render("Press 'r' to refresh, 'q' to quit"))
+		return b.String()
+	}
+
+	// Header
+	header := fmt.Sprintf("%-20s %-12s %-10s %-20s", "NAME", "STATUS", "SERVICES", "LAST DEPLOY")
+	b.WriteString(m.headerStyle.Render(header))
+	b.WriteString("\n")
+
+	// App list
+	for i, app := range m.apps {
+		row := m.renderAppRow(app)
+		if i == m.cursor {
+			b.WriteString(m.selectedStyle.Render(row))
+		} else {
+			b.WriteString(m.normalStyle.Render(row))
+		}
+		b.WriteString("\n")
+	}
+
+	// Help
+	b.WriteString(m.helpStyle.Render("↑/k up • ↓/j down • enter details • d deploy • l logs • r refresh • q quit"))
+
+	return b.String()
+}
+
+// renderAppRow renders a single application row.
+func (m DashboardModel) renderAppRow(app api.App) string {
+	// Format status with color
+	statusStr := m.formatStatus(app.Status)
+
+	// Format last deploy time
+	lastDeploy := "Never"
+	if app.LastDeployAt != nil {
+		lastDeploy = formatRelativeTime(*app.LastDeployAt)
+	}
+
+	return fmt.Sprintf("%-20s %-12s %-10d %-20s",
+		truncateString(app.Name, 20),
+		statusStr,
+		app.ServiceCount,
+		lastDeploy,
+	)
+}
+
+// formatStatus returns a styled status string.
+func (m DashboardModel) formatStatus(status api.AppStatus) string {
+	switch status {
+	case api.AppStatusRunning:
+		return m.statusRunning.Render(string(status))
+	case api.AppStatusDeploying:
+		return m.statusDeploying.Render(string(status))
+	case api.AppStatusStopped:
+		return m.statusStopped.Render(string(status))
+	case api.AppStatusFailed:
+		return m.statusFailed.Render(string(status))
+	default:
+		return string(status)
+	}
+}
+
+// formatRelativeTime formats a time as a relative string.
+func formatRelativeTime(t time.Time) string {
+	now := time.Now()
+	diff := now.Sub(t)
+
+	switch {
+	case diff < time.Minute:
+		return "just now"
+	case diff < time.Hour:
+		mins := int(diff.Minutes())
+		if mins == 1 {
+			return "1 minute ago"
+		}
+		return fmt.Sprintf("%d minutes ago", mins)
+	case diff < 24*time.Hour:
+		hours := int(diff.Hours())
+		if hours == 1 {
+			return "1 hour ago"
+		}
+		return fmt.Sprintf("%d hours ago", hours)
+	case diff < 7*24*time.Hour:
+		days := int(diff.Hours() / 24)
+		if days == 1 {
+			return "1 day ago"
+		}
+		return fmt.Sprintf("%d days ago", days)
+	default:
+		return t.Format("Jan 2, 2006")
+	}
+}
+
+// truncateString truncates a string to the specified length.
+func truncateString(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	if maxLen <= 3 {
+		return s[:maxLen]
+	}
+	return s[:maxLen-3] + "..."
+}
+
+// GetApps returns the current list of apps (for testing).
+func (m DashboardModel) GetApps() []api.App {
+	return m.apps
+}
+
+// GetCursor returns the current cursor position (for testing).
+func (m DashboardModel) GetCursor() int {
+	return m.cursor
+}
+
+// SetApps sets the apps list (for testing).
+func (m *DashboardModel) SetApps(apps []api.App) {
+	m.apps = apps
+	m.loading = false
+}
+
+// SetCursor sets the cursor position (for testing).
+func (m *DashboardModel) SetCursor(cursor int) {
+	m.cursor = cursor
 }
