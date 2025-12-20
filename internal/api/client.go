@@ -150,6 +150,19 @@ type LogEntry struct {
 	Message   string    `json:"message"`
 }
 
+// Secret represents an encrypted environment variable for an application.
+type Secret struct {
+	Key       string    `json:"key"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// CreateSecretRequest represents a request to create a new secret.
+type CreateSecretRequest struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
 
 // CreateAppRequest represents a request to create a new application.
 type CreateAppRequest struct {
@@ -195,6 +208,11 @@ type Client interface {
 	// Logs
 	GetLogs(ctx context.Context, appName string, opts LogOptions) ([]LogEntry, error)
 	StreamLogs(ctx context.Context, appName string, opts LogOptions) (<-chan LogEntry, error)
+
+	// Secrets
+	ListSecrets(ctx context.Context, appName string) ([]Secret, error)
+	CreateSecret(ctx context.Context, appName string, req CreateSecretRequest) (*Secret, error)
+	DeleteSecret(ctx context.Context, appName, key string) error
 }
 
 // DeploymentStatusEvent represents a status update during deployment streaming.
@@ -729,6 +747,43 @@ func (c *HTTPClient) mapStatusCodeToError(statusCode int, body []byte) error {
 			Hint:    "If this persists, please report the issue",
 		}
 	}
+}
+
+// ListSecrets returns all secrets for an application (keys only, values hidden).
+func (c *HTTPClient) ListSecrets(ctx context.Context, appName string) ([]Secret, error) {
+	resp, err := c.doRequest(ctx, http.MethodGet, "/v1/apps/"+appName+"/secrets", nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var secrets []Secret
+	if err := c.handleResponse(resp, &secrets); err != nil {
+		return nil, err
+	}
+	return secrets, nil
+}
+
+// CreateSecret creates a new secret for an application.
+func (c *HTTPClient) CreateSecret(ctx context.Context, appName string, req CreateSecretRequest) (*Secret, error) {
+	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/apps/"+appName+"/secrets", req)
+	if err != nil {
+		return nil, err
+	}
+
+	var secret Secret
+	if err := c.handleResponse(resp, &secret); err != nil {
+		return nil, err
+	}
+	return &secret, nil
+}
+
+// DeleteSecret deletes a secret from an application.
+func (c *HTTPClient) DeleteSecret(ctx context.Context, appName, key string) error {
+	resp, err := c.doRequest(ctx, http.MethodDelete, "/v1/apps/"+appName+"/secrets/"+key, nil)
+	if err != nil {
+		return err
+	}
+	return c.handleResponse(resp, nil)
 }
 
 // Ensure HTTPClient implements Client interface.
