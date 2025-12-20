@@ -37,6 +37,9 @@ type Model struct {
 	// Loading state
 	loading bool
 
+	// Pending delete app name (for delete confirmation)
+	pendingDeleteApp string
+
 	// Refresh ticker
 	refreshInterval time.Duration
 
@@ -92,6 +95,17 @@ type appCreateErrorMsg struct {
 	err error
 }
 
+// appDeletedMsg is sent when an app is successfully deleted.
+type appDeletedMsg struct {
+	appName string
+}
+
+// appDeleteErrorMsg is sent when app deletion fails.
+type appDeleteErrorMsg struct {
+	err     error
+	appName string
+}
+
 // createApp creates a new application via the API.
 func (m Model) createApp(name, gitRepo string) tea.Cmd {
 	return func() tea.Msg {
@@ -113,6 +127,30 @@ func (m Model) createApp(name, gitRepo string) tea.Cmd {
 			return appCreateErrorMsg{err: err}
 		}
 		return appCreatedMsg{app: app}
+	}
+}
+
+// deleteApp deletes an application via the API.
+func (m Model) deleteApp(name string) tea.Cmd {
+	return func() tea.Msg {
+		if m.apiClient == nil {
+			return appDeleteErrorMsg{
+				err: &api.CLIError{
+					Code:    api.ErrConnection,
+					Message: "API client not initialized",
+				},
+				appName: name,
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		err := m.apiClient.DeleteApp(ctx, name)
+		if err != nil {
+			return appDeleteErrorMsg{err: err, appName: name}
+		}
+		return appDeletedMsg{appName: name}
 	}
 }
 
@@ -198,6 +236,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case openDeleteAppDialogMsg:
 		// Open delete app confirmation dialog
 		m.overlay = OverlayDeleteApp
+		m.pendingDeleteApp = msg.appName
 		m.dialog = NewConfirmDialog(
 			"Delete Application",
 			"Are you sure you want to delete '"+msg.appName+"'? This action cannot be undone.",
@@ -228,6 +267,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case appCreateErrorMsg:
 		// App creation failed - show error toast
 		errMsg := "Failed to create application"
+		if msg.err != nil {
+			errMsg = msg.err.Error()
+		}
+		m.toast = NewErrorToast(errMsg)
+		return m, m.toast.Init()
+
+	case appDeletedMsg:
+		// App deleted successfully - show success toast and refresh dashboard
+		m.pendingDeleteApp = ""
+		m.toast = NewSuccessToast("Application '" + msg.appName + "' deleted successfully")
+		m.dashboard.loading = true
+		m.dashboard.err = nil
+		return m, tea.Batch(m.toast.Init(), m.dashboard.spinner.Tick, m.dashboard.loadApps())
+
+	case appDeleteErrorMsg:
+		// App deletion failed - show error toast
+		m.pendingDeleteApp = ""
+		errMsg := "Failed to delete application"
 		if msg.err != nil {
 			errMsg = msg.err.Error()
 		}
@@ -320,8 +377,19 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 		// Dialog overlays
 		newDialog, cmd := m.dialog.Update(msg)
 		m.dialog = newDialog
-		if m.dialog.IsConfirmed() || m.dialog.IsCancelled() {
+		if m.dialog.IsConfirmed() {
+			// Handle confirmation based on overlay type
+			switch m.overlay {
+			case OverlayDeleteApp:
+				// Trigger delete API call
+				if m.pendingDeleteApp != "" {
+					cmds = append(cmds, m.deleteApp(m.pendingDeleteApp))
+				}
+			}
 			m.overlay = OverlayNone
+		} else if m.dialog.IsCancelled() {
+			m.overlay = OverlayNone
+			m.pendingDeleteApp = ""
 		}
 		if cmd != nil {
 			cmds = append(cmds, cmd)
@@ -648,6 +716,16 @@ func (m Model) GetHelpBar() HelpBarModel {
 // SetHelpBar sets the help bar model (for testing).
 func (m *Model) SetHelpBar(helpBar HelpBarModel) {
 	m.helpBar = helpBar
+}
+
+// GetPendingDeleteApp returns the pending delete app name (for testing).
+func (m Model) GetPendingDeleteApp() string {
+	return m.pendingDeleteApp
+}
+
+// SetPendingDeleteApp sets the pending delete app name (for testing).
+func (m *Model) SetPendingDeleteApp(appName string) {
+	m.pendingDeleteApp = appName
 }
 
 // ShowToast displays a toast notification.

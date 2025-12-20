@@ -359,3 +359,190 @@ func TestQuitWithDeepHistory(t *testing.T) {
 		}
 	})
 }
+
+
+// **Feature: tui-full-features, Property 5: Delete Triggers API on Confirm**
+// **Validates: Requirements 2.3**
+// For any delete confirmation that is confirmed, the model SHALL trigger
+// a delete API command for the selected application.
+func TestDeleteTriggersAPIOnConfirm(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a random app name (valid format)
+		appName := rapid.StringMatching(`[a-z][a-z0-9-]{2,15}`).Draw(t, "appName")
+
+		// Create a model with the delete dialog overlay active
+		model := NewModel(nil)
+		model.viewState = ViewDashboard
+		model.overlay = OverlayDeleteApp
+		model.pendingDeleteApp = appName
+		model.dialog = NewConfirmDialog(
+			"Delete Application",
+			"Are you sure you want to delete '"+appName+"'?",
+		)
+
+		// Verify the pending delete app is set
+		if model.GetPendingDeleteApp() != appName {
+			t.Fatalf("pending delete app should be %q, got %q", appName, model.GetPendingDeleteApp())
+		}
+
+		// Send 'y' key to confirm the dialog
+		confirmMsg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}}
+		newModel, cmd := model.Update(confirmMsg)
+		updatedModel := newModel.(Model)
+
+		// Verify overlay is closed after confirmation
+		if updatedModel.GetOverlay() != OverlayNone {
+			t.Fatalf("overlay should be OverlayNone after confirmation, got %v", updatedModel.GetOverlay())
+		}
+
+		// Verify a command was returned (the delete API call)
+		if cmd == nil {
+			t.Fatal("confirming delete should return a command to call the API")
+		}
+
+		// Execute the command - it may be a batch of commands
+		msg := cmd()
+
+		// Helper function to check if a message is a delete-related message
+		foundDeleteMsg := false
+		var checkMsg func(m tea.Msg) bool
+		checkMsg = func(m tea.Msg) bool {
+			switch dm := m.(type) {
+			case appDeleteErrorMsg:
+				if dm.appName != appName {
+					t.Fatalf("delete error message should contain app name %q, got %q", appName, dm.appName)
+				}
+				return true
+			case appDeletedMsg:
+				if dm.appName != appName {
+					t.Fatalf("delete success message should contain app name %q, got %q", appName, dm.appName)
+				}
+				return true
+			case tea.BatchMsg:
+				// Check each command in the batch
+				for _, c := range dm {
+					if c != nil {
+						if checkMsg(c()) {
+							return true
+						}
+					}
+				}
+			}
+			return false
+		}
+
+		foundDeleteMsg = checkMsg(msg)
+		if !foundDeleteMsg {
+			t.Fatalf("confirming delete should trigger delete API command")
+		}
+	})
+}
+
+// TestDeleteCancelDoesNotTriggerAPI verifies that cancelling delete does not trigger API.
+func TestDeleteCancelDoesNotTriggerAPI(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a random app name
+		appName := rapid.StringMatching(`[a-z][a-z0-9-]{2,15}`).Draw(t, "appName")
+
+		// Create a model with the delete dialog overlay active
+		model := NewModel(nil)
+		model.viewState = ViewDashboard
+		model.overlay = OverlayDeleteApp
+		model.pendingDeleteApp = appName
+		model.dialog = NewConfirmDialog(
+			"Delete Application",
+			"Are you sure you want to delete '"+appName+"'?",
+		)
+
+		// Send 'n' key to cancel the dialog
+		cancelMsg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}}
+		newModel, cmd := model.Update(cancelMsg)
+		updatedModel := newModel.(Model)
+
+		// Verify overlay is closed after cancellation
+		if updatedModel.GetOverlay() != OverlayNone {
+			t.Fatalf("overlay should be OverlayNone after cancellation, got %v", updatedModel.GetOverlay())
+		}
+
+		// Verify pending delete app is cleared
+		if updatedModel.GetPendingDeleteApp() != "" {
+			t.Fatalf("pending delete app should be cleared after cancellation, got %q", updatedModel.GetPendingDeleteApp())
+		}
+
+		// Verify no delete command was returned (only the dialog cancelled message)
+		if cmd != nil {
+			msg := cmd()
+			// The only command should be DialogCancelledMsg, not a delete command
+			if _, ok := msg.(appDeletedMsg); ok {
+				t.Fatal("cancelling delete should not trigger delete API")
+			}
+			if _, ok := msg.(appDeleteErrorMsg); ok {
+				t.Fatal("cancelling delete should not trigger delete API")
+			}
+		}
+	})
+}
+
+// TestDeleteKeyboardTrigger verifies that pressing 'x' on a selected app opens delete dialog.
+func TestDeleteKeyboardTrigger(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate random apps
+		numApps := rapid.IntRange(1, 10).Draw(t, "numApps")
+		apps := make([]api.App, numApps)
+		for i := 0; i < numApps; i++ {
+			apps[i] = api.App{
+				ID:     rapid.StringMatching(`[a-f0-9]{8}`).Draw(t, "appID"),
+				Name:   rapid.StringMatching(`[a-z][a-z0-9-]{2,15}`).Draw(t, "appName"),
+				Status: api.AppStatusRunning,
+			}
+		}
+
+		// Select a random app
+		selectedIdx := rapid.IntRange(0, numApps-1).Draw(t, "selectedIdx")
+
+		// Create a model on the dashboard
+		model := NewModel(nil)
+		model.viewState = ViewDashboard
+		model.overlay = OverlayNone
+		model.dashboard.SetApps(apps)
+		model.dashboard.SetCursor(selectedIdx)
+
+		// Send 'x' key to the dashboard
+		xKeyMsg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}}
+
+		// Forward to dashboard to get the openDeleteAppDialogMsg
+		dashModel, cmd := model.dashboard.Update(xKeyMsg)
+		model.dashboard = dashModel.(DashboardModel)
+
+		// Execute the command to get the message
+		if cmd == nil {
+			t.Fatal("pressing 'x' should return a command")
+		}
+		msg := cmd()
+
+		// Verify the message is openDeleteAppDialogMsg with correct app name
+		deleteMsg, ok := msg.(openDeleteAppDialogMsg)
+		if !ok {
+			t.Fatalf("pressing 'x' should return openDeleteAppDialogMsg, got %T", msg)
+		}
+
+		expectedAppName := apps[selectedIdx].Name
+		if deleteMsg.appName != expectedAppName {
+			t.Fatalf("delete dialog should be for app %q, got %q", expectedAppName, deleteMsg.appName)
+		}
+
+		// Now send the message to the main model
+		newModel, _ := model.Update(msg)
+		updatedModel := newModel.(Model)
+
+		// Verify overlay is now OverlayDeleteApp
+		if updatedModel.GetOverlay() != OverlayDeleteApp {
+			t.Fatalf("overlay should be OverlayDeleteApp after pressing 'x', got %v", updatedModel.GetOverlay())
+		}
+
+		// Verify pending delete app is set
+		if updatedModel.GetPendingDeleteApp() != expectedAppName {
+			t.Fatalf("pending delete app should be %q, got %q", expectedAppName, updatedModel.GetPendingDeleteApp())
+		}
+	})
+}
