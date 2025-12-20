@@ -294,3 +294,43 @@ func ValidateGitURL(url string) error {
 
 	return nil
 }
+
+
+// NewCreateAppForm creates a form for creating a new application.
+func NewCreateAppForm() FormModel {
+	return NewFormModel("Create Application", []FormField{
+		{
+			Label:       "Name",
+			Placeholder: "my-app",
+			Required:    true,
+			Validator:   ValidateAppName,
+		},
+		{
+			Label:       "Git Repo",
+			Placeholder: "https://github.com/user/repo",
+			Required:    false,
+			Validator:   ValidateGitURL,
+		},
+	})
+}
+
+// NewDeployForm creates a form for deploying an application.
+func NewDeployForm(appName string) FormModel {
+	return NewFormModel("Deploy "+appName, []FormField{
+		{
+			Label:       "Build Type",
+			Placeholder: "oci or pure-nix",
+			Value:       "oci",
+			Required:    true,
+			Validator: func(s string) error {
+				if s != "oci" && s != "pure-nix" {
+					return &FormValidationError{
+						Field:   "Build Type",
+						Message: "must be 'oci' or 'pure-nix'",
+					}
+				}
+				return nil
+			},
+		},
+	})
+}
