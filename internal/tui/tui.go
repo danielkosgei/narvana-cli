@@ -3,9 +3,11 @@ package tui
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/narvanalabs/narvana-cli/internal/api"
 )
 
@@ -21,8 +23,25 @@ type Model struct {
 	appDetail AppDetailModel
 	logViewer LogViewerModel
 
+	// Overlay state
+	overlay    OverlayState
+	form       FormModel
+	dialog     DialogModel
+	toast      ToastModel
+	selectList SelectModel
+	helpBar    HelpBarModel
+
+	// View history for back navigation
+	viewHistory []ViewState
+
+	// Loading state
+	loading bool
+
 	// Refresh ticker
 	refreshInterval time.Duration
+
+	// Styles for overlay rendering
+	overlayStyle lipgloss.Style
 }
 
 // refreshMsg is sent periodically to refresh data.
@@ -35,6 +54,13 @@ func NewModel(client api.Client) Model {
 		viewState:       ViewDashboard,
 		dashboard:       NewDashboard(client),
 		refreshInterval: 30 * time.Second, // Refresh every 30 seconds
+		overlay:         OverlayNone,
+		helpBar:         NewHelpBarModel(DashboardHelpItems()),
+		viewHistory:     []ViewState{},
+		loading:         false,
+		overlayStyle: lipgloss.NewStyle().
+			Padding(1, 2).
+			Align(lipgloss.Center),
 	}
 }
 
@@ -53,11 +79,45 @@ func (m Model) scheduleRefresh() tea.Cmd {
 	})
 }
 
+// quitMsg signals the application should quit.
+type quitMsg struct{}
+
 // Update handles messages for the main TUI model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
+	// Handle toast updates first (they should always be processed)
+	if m.toast.IsVisible() {
+		newToast, cmd := m.toast.Update(msg)
+		m.toast = newToast
+		if cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+
+	// If there's an overlay, handle it first
+	if m.overlay != OverlayNone {
+		return m.handleOverlayUpdate(msg, cmds)
+	}
+
 	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		// Global key handlers
+		switch msg.String() {
+		case "?":
+			// Show help overlay
+			m.overlay = OverlayHelp
+			return m, nil
+		case "q":
+			// Quit or go back
+			return m.handleQuit()
+		case "esc":
+			// Go back if not on dashboard
+			if m.viewState != ViewDashboard {
+				return m.goBack()
+			}
+		}
+
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
@@ -71,23 +131,41 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case openAppDetailMsg:
 		// Navigate to app detail view
+		m.pushViewHistory()
 		m.viewState = ViewAppDetail
 		m.appDetail = NewAppDetail(msg.app, m.apiClient)
+		m.helpBar.SetItems(AppDetailHelpItems())
 		return m, m.appDetail.Init()
 
 	case openLogViewerMsg:
 		// Navigate to log viewer
+		m.pushViewHistory()
 		m.viewState = ViewLogs
 		m.logViewer = NewLogViewerModel(msg.appName, m.apiClient)
+		m.helpBar.SetItems(LogViewerHelpItems())
 		return m, m.logViewer.Init()
 
 	case backToDashboardMsg, backFromLogsMsg:
 		// Navigate back to dashboard
 		m.viewState = ViewDashboard
+		m.viewHistory = []ViewState{} // Clear history
+		m.helpBar.SetItems(DashboardHelpItems())
 		// Refresh dashboard data when returning
 		m.dashboard.loading = true
 		m.dashboard.err = nil
 		return m, tea.Batch(m.dashboard.spinner.Tick, m.dashboard.loadApps())
+
+	case quitMsg:
+		return m, tea.Quit
+
+	case FormCancelledMsg, DialogCancelledMsg, SelectCancelledMsg:
+		// Close overlay on cancel
+		m.overlay = OverlayNone
+		return m, nil
+
+	case ToastDismissedMsg:
+		// Toast already handled above
+		return m, tea.Batch(cmds...)
 	}
 
 	// Forward other messages to the current view
@@ -114,6 +192,122 @@ func (m Model) forwardToCurrentView(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, nil
+}
+
+// handleOverlayUpdate handles updates when an overlay is active.
+func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		switch msg.String() {
+		case "esc":
+			// Close overlay on escape
+			m.overlay = OverlayNone
+			return m, nil
+		case "?":
+			// If help overlay is open, close it; otherwise ignore
+			if m.overlay == OverlayHelp {
+				m.overlay = OverlayNone
+				return m, nil
+			}
+		}
+	}
+
+	// Forward to the appropriate overlay component
+	switch m.overlay {
+	case OverlayHelp:
+		// Help overlay only responds to escape and ?
+		if keyMsg, ok := msg.(tea.KeyMsg); ok {
+			if keyMsg.String() == "esc" || keyMsg.String() == "?" || keyMsg.String() == "q" {
+				m.overlay = OverlayNone
+				return m, nil
+			}
+		}
+		return m, tea.Batch(cmds...)
+
+	case OverlayCreateApp, OverlayDeploy, OverlayAddSecret:
+		// Form overlays
+		newForm, cmd := m.form.Update(msg)
+		m.form = newForm
+		if m.form.IsSubmitted() || m.form.IsCancelled() {
+			m.overlay = OverlayNone
+		}
+		if cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
+
+	case OverlayDeleteApp, OverlayRestartConfirm, OverlayDeleteSecret:
+		// Dialog overlays
+		newDialog, cmd := m.dialog.Update(msg)
+		m.dialog = newDialog
+		if m.dialog.IsConfirmed() || m.dialog.IsCancelled() {
+			m.overlay = OverlayNone
+		}
+		if cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
+
+	case OverlayScale:
+		// Select overlay for scaling
+		newSelect, cmd := m.selectList.Update(msg)
+		m.selectList = newSelect
+		if m.selectList.IsSelected() || m.selectList.IsCancelled() {
+			m.overlay = OverlayNone
+		}
+		if cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
+	}
+
+	return m, tea.Batch(cmds...)
+}
+
+// pushViewHistory adds the current view to history before navigating.
+func (m *Model) pushViewHistory() {
+	m.viewHistory = append(m.viewHistory, m.viewState)
+}
+
+// goBack navigates to the previous view in history.
+func (m Model) goBack() (tea.Model, tea.Cmd) {
+	if len(m.viewHistory) > 0 {
+		// Pop the last view from history
+		lastIdx := len(m.viewHistory) - 1
+		prevView := m.viewHistory[lastIdx]
+		m.viewHistory = m.viewHistory[:lastIdx]
+		m.viewState = prevView
+
+		// Update help bar for the view
+		switch prevView {
+		case ViewDashboard:
+			m.helpBar.SetItems(DashboardHelpItems())
+		case ViewAppDetail:
+			m.helpBar.SetItems(AppDetailHelpItems())
+		case ViewLogs:
+			m.helpBar.SetItems(LogViewerHelpItems())
+		case ViewSecrets:
+			m.helpBar.SetItems(SecretsViewHelpItems())
+		case ViewRollback:
+			m.helpBar.SetItems(RollbackViewHelpItems())
+		}
+		return m, nil
+	}
+
+	// If no history, go to dashboard
+	m.viewState = ViewDashboard
+	m.helpBar.SetItems(DashboardHelpItems())
+	return m, nil
+}
+
+// handleQuit handles the quit key press.
+func (m Model) handleQuit() (tea.Model, tea.Cmd) {
+	if m.viewState == ViewDashboard {
+		// On dashboard, quit the application
+		return m, tea.Quit
+	}
+	// Otherwise, go back to previous view
+	return m.goBack()
 }
 
 // handleRefresh handles the refresh message based on current view.
@@ -143,16 +337,141 @@ func (m Model) handleRefresh(cmds []tea.Cmd) (tea.Model, tea.Cmd) {
 
 // View renders the current view.
 func (m Model) View() string {
+	var b strings.Builder
+
+	// Render the base view
+	var baseView string
 	switch m.viewState {
 	case ViewDashboard:
-		return m.dashboard.View()
+		baseView = m.dashboard.View()
 	case ViewAppDetail:
-		return m.appDetail.View()
+		baseView = m.appDetail.View()
 	case ViewLogs:
-		return m.logViewer.View()
+		baseView = m.logViewer.View()
 	default:
-		return m.dashboard.View()
+		baseView = m.dashboard.View()
 	}
+
+	b.WriteString(baseView)
+
+	// Render help bar at the bottom (if no overlay)
+	if m.overlay == OverlayNone {
+		b.WriteString("\n")
+		b.WriteString(m.helpBar.View())
+	}
+
+	// Render toast if visible (always on top)
+	if m.toast.IsVisible() {
+		b.WriteString("\n")
+		b.WriteString(m.toast.View())
+	}
+
+	// Render overlay on top if active
+	if m.overlay != OverlayNone {
+		overlayView := m.renderOverlay()
+		if overlayView != "" {
+			// Clear and render overlay centered
+			return m.renderWithOverlay(baseView, overlayView)
+		}
+	}
+
+	return b.String()
+}
+
+// renderOverlay renders the current overlay.
+func (m Model) renderOverlay() string {
+	switch m.overlay {
+	case OverlayHelp:
+		return m.renderHelpOverlay()
+	case OverlayCreateApp, OverlayDeploy, OverlayAddSecret:
+		return m.form.View()
+	case OverlayDeleteApp, OverlayRestartConfirm, OverlayDeleteSecret:
+		return m.dialog.View()
+	case OverlayScale:
+		return m.selectList.View()
+	default:
+		return ""
+	}
+}
+
+// renderHelpOverlay renders the full help screen.
+func (m Model) renderHelpOverlay() string {
+	helpStyle := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("205")).
+		Padding(1, 2).
+		Width(60)
+
+	titleStyle := lipgloss.NewStyle().
+		Bold(true).
+		Foreground(lipgloss.Color("205")).
+		MarginBottom(1)
+
+	sectionStyle := lipgloss.NewStyle().
+		Bold(true).
+		Foreground(lipgloss.Color("252")).
+		MarginTop(1)
+
+	keyStyle := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("229"))
+
+	descStyle := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("241"))
+
+	var b strings.Builder
+	b.WriteString(titleStyle.Render("Keyboard Shortcuts"))
+	b.WriteString("\n\n")
+
+	// Navigation
+	b.WriteString(sectionStyle.Render("Navigation"))
+	b.WriteString("\n")
+	b.WriteString(keyStyle.Render("↑/k") + " " + descStyle.Render("Move up") + "\n")
+	b.WriteString(keyStyle.Render("↓/j") + " " + descStyle.Render("Move down") + "\n")
+	b.WriteString(keyStyle.Render("enter") + " " + descStyle.Render("Select/confirm") + "\n")
+	b.WriteString(keyStyle.Render("q") + " " + descStyle.Render("Back/quit") + "\n")
+	b.WriteString(keyStyle.Render("esc") + " " + descStyle.Render("Cancel/close") + "\n")
+
+	// Actions
+	b.WriteString("\n")
+	b.WriteString(sectionStyle.Render("Actions"))
+	b.WriteString("\n")
+	b.WriteString(keyStyle.Render("c") + " " + descStyle.Render("Create app") + "\n")
+	b.WriteString(keyStyle.Render("d") + " " + descStyle.Render("Deploy") + "\n")
+	b.WriteString(keyStyle.Render("x") + " " + descStyle.Render("Delete app") + "\n")
+	b.WriteString(keyStyle.Render("r") + " " + descStyle.Render("Rollback/refresh") + "\n")
+	b.WriteString(keyStyle.Render("s") + " " + descStyle.Render("Scale service") + "\n")
+	b.WriteString(keyStyle.Render("R") + " " + descStyle.Render("Restart service") + "\n")
+	b.WriteString(keyStyle.Render("e") + " " + descStyle.Render("Manage secrets") + "\n")
+	b.WriteString(keyStyle.Render("l") + " " + descStyle.Render("View logs") + "\n")
+
+	// Help
+	b.WriteString("\n")
+	b.WriteString(sectionStyle.Render("Help"))
+	b.WriteString("\n")
+	b.WriteString(keyStyle.Render("?") + " " + descStyle.Render("Toggle this help") + "\n")
+
+	b.WriteString("\n")
+	b.WriteString(descStyle.Render("Press ? or esc to close"))
+
+	return helpStyle.Render(b.String())
+}
+
+// renderWithOverlay renders the base view with an overlay on top.
+func (m Model) renderWithOverlay(baseView, overlayView string) string {
+	// For simplicity, we'll render the overlay below the base view
+	// In a more sophisticated implementation, we'd center the overlay
+	var b strings.Builder
+	b.WriteString(baseView)
+	b.WriteString("\n\n")
+	b.WriteString(overlayView)
+
+	// Add toast if visible
+	if m.toast.IsVisible() {
+		b.WriteString("\n")
+		b.WriteString(m.toast.View())
+	}
+
+	return b.String()
 }
 
 // Run starts the TUI application.
@@ -169,4 +488,105 @@ func RunWithContext(ctx context.Context, client api.Client) error {
 	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx))
 	_, err := p.Run()
 	return err
+}
+
+// GetOverlay returns the current overlay state (for testing).
+func (m Model) GetOverlay() OverlayState {
+	return m.overlay
+}
+
+// SetOverlay sets the overlay state (for testing).
+func (m *Model) SetOverlay(overlay OverlayState) {
+	m.overlay = overlay
+}
+
+// GetViewState returns the current view state (for testing).
+func (m Model) GetViewState() ViewState {
+	return m.viewState
+}
+
+// SetViewState sets the view state (for testing).
+func (m *Model) SetViewState(state ViewState) {
+	m.viewState = state
+}
+
+// GetViewHistory returns the view history (for testing).
+func (m Model) GetViewHistory() []ViewState {
+	return m.viewHistory
+}
+
+// SetViewHistory sets the view history (for testing).
+func (m *Model) SetViewHistory(history []ViewState) {
+	m.viewHistory = history
+}
+
+// GetForm returns the form model (for testing).
+func (m Model) GetForm() FormModel {
+	return m.form
+}
+
+// SetForm sets the form model (for testing).
+func (m *Model) SetForm(form FormModel) {
+	m.form = form
+}
+
+// GetDialog returns the dialog model (for testing).
+func (m Model) GetDialog() DialogModel {
+	return m.dialog
+}
+
+// SetDialog sets the dialog model (for testing).
+func (m *Model) SetDialog(dialog DialogModel) {
+	m.dialog = dialog
+}
+
+// GetToast returns the toast model (for testing).
+func (m Model) GetToast() ToastModel {
+	return m.toast
+}
+
+// SetToast sets the toast model (for testing).
+func (m *Model) SetToast(toast ToastModel) {
+	m.toast = toast
+}
+
+// GetSelectList returns the select list model (for testing).
+func (m Model) GetSelectList() SelectModel {
+	return m.selectList
+}
+
+// SetSelectList sets the select list model (for testing).
+func (m *Model) SetSelectList(selectList SelectModel) {
+	m.selectList = selectList
+}
+
+// GetHelpBar returns the help bar model (for testing).
+func (m Model) GetHelpBar() HelpBarModel {
+	return m.helpBar
+}
+
+// SetHelpBar sets the help bar model (for testing).
+func (m *Model) SetHelpBar(helpBar HelpBarModel) {
+	m.helpBar = helpBar
+}
+
+// ShowToast displays a toast notification.
+func (m *Model) ShowToast(toast ToastModel) tea.Cmd {
+	m.toast = toast
+	return m.toast.Init()
+}
+
+// ShowSuccessToast displays a success toast.
+func (m *Model) ShowSuccessToast(message string) tea.Cmd {
+	return m.ShowToast(NewSuccessToast(message))
+}
+
+// ShowErrorToast displays an error toast.
+func (m *Model) ShowErrorToast(message string) tea.Cmd {
+	return m.ShowToast(NewErrorToast(message))
+}
+
+// ShowInfoToast displays an info toast.
+func (m *Model) ShowInfoToast(message string) tea.Cmd {
+	return m.ShowToast(NewInfoToast(message))
 }
