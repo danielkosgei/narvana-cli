@@ -12,6 +12,7 @@ import (
 	"github.com/narvanalabs/narvana-cli/internal/api"
 	"github.com/narvanalabs/narvana-cli/internal/config"
 	"github.com/narvanalabs/narvana-cli/internal/output"
+	"github.com/narvanalabs/narvana-cli/internal/tui"
 )
 
 var (
@@ -54,8 +55,19 @@ Run without subcommands to launch the interactive TUI dashboard.`,
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// When no subcommand is provided, launch TUI dashboard
-		// For now, show help until TUI is implemented
-		return cmd.Help()
+		// Only launch TUI if we're in a TTY and not requesting JSON output
+		if !isTTY || jsonOutput {
+			return cmd.Help()
+		}
+
+		// Get API client (requires authentication)
+		client, err := GetAPIClient()
+		if err != nil {
+			return fmt.Errorf("failed to initialize: %w\nRun 'narvana login' to authenticate", err)
+		}
+
+		// Launch the TUI dashboard
+		return tui.Run(client)
 	},
 }
 
