@@ -185,3 +185,100 @@ func TestHelpOverlayContainsShortcuts(t *testing.T) {
 func containsString(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || len(s) > 0 && (s[0:len(substr)] == substr || containsString(s[1:], substr)))
 }
+
+
+// **Feature: tui-full-features, Property 17: Quit Navigation**
+// **Validates: Requirements 9.3**
+// For any view state that is not the dashboard, pressing 'q' SHALL return to the previous view.
+// On dashboard, pressing 'q' SHALL quit the application.
+func TestQuitNavigation(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a non-dashboard view
+		views := []ViewState{ViewAppDetail, ViewLogs}
+		viewIdx := rapid.IntRange(0, len(views)-1).Draw(t, "viewIdx")
+		view := views[viewIdx]
+
+		// Create a model in the given view state with history
+		model := NewModel(nil)
+		model.viewState = view
+		model.overlay = OverlayNone
+		model.viewHistory = []ViewState{ViewDashboard}
+
+		// Send 'q' key
+		quitMsg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}}
+		newModel, _ := model.Update(quitMsg)
+		updatedModel := newModel.(Model)
+
+		// Should go back to dashboard (previous view)
+		if updatedModel.GetViewState() != ViewDashboard {
+			t.Fatalf("pressing 'q' from %v should go back to dashboard, got %v", view, updatedModel.GetViewState())
+		}
+	})
+}
+
+// TestQuitOnDashboardQuitsApp verifies that pressing 'q' on dashboard quits the app.
+func TestQuitOnDashboardQuitsApp(t *testing.T) {
+	model := NewModel(nil)
+	model.viewState = ViewDashboard
+	model.overlay = OverlayNone
+
+	// Send 'q' key
+	quitMsg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}}
+	_, cmd := model.Update(quitMsg)
+
+	// The command should be tea.Quit
+	if cmd == nil {
+		t.Fatal("pressing 'q' on dashboard should return a quit command")
+	}
+
+	// Execute the command and check if it's a quit message
+	msg := cmd()
+	if _, ok := msg.(tea.QuitMsg); !ok {
+		t.Fatalf("pressing 'q' on dashboard should return tea.Quit, got %T", msg)
+	}
+}
+
+// TestQuitWithDeepHistory verifies navigation through multiple history levels.
+func TestQuitWithDeepHistory(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a history depth
+		historyDepth := rapid.IntRange(1, 5).Draw(t, "historyDepth")
+
+		// Build a history
+		history := make([]ViewState, historyDepth)
+		for i := 0; i < historyDepth; i++ {
+			if i == 0 {
+				history[i] = ViewDashboard
+			} else {
+				// Alternate between AppDetail and Logs
+				if i%2 == 1 {
+					history[i] = ViewAppDetail
+				} else {
+					history[i] = ViewLogs
+				}
+			}
+		}
+
+		// Create a model with the history
+		model := NewModel(nil)
+		model.viewState = ViewLogs // Current view
+		model.overlay = OverlayNone
+		model.viewHistory = history
+
+		// Press 'q' and verify we go back one level
+		quitMsg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}}
+		newModel, _ := model.Update(quitMsg)
+		updatedModel := newModel.(Model)
+
+		// Should be at the last item in history
+		expectedView := history[len(history)-1]
+		if updatedModel.GetViewState() != expectedView {
+			t.Fatalf("expected view %v after going back, got %v", expectedView, updatedModel.GetViewState())
+		}
+
+		// History should be one shorter
+		if len(updatedModel.GetViewHistory()) != historyDepth-1 {
+			t.Fatalf("expected history length %d, got %d", historyDepth-1, len(updatedModel.GetViewHistory()))
+		}
+	})
+}
