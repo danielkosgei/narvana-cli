@@ -184,7 +184,14 @@ func (m AppDetailModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "r":
-		// Refresh services
+		// Open rollback view
+		if m.app != nil {
+			return m, func() tea.Msg { return openRollbackViewMsg{appName: m.app.Name} }
+		}
+		return m, nil
+
+	case "R":
+		// Refresh services (shift+r)
 		m.loading = true
 		m.err = nil
 		return m, tea.Batch(m.spinner.Tick, m.loadServices())
