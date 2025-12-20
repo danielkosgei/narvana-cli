@@ -183,6 +183,7 @@ type Client interface {
 	// Deployments
 	Deploy(ctx context.Context, appName string, opts DeployOptions) (*Deployment, error)
 	GetDeployment(ctx context.Context, appName, deployID string) (*Deployment, error)
+	ListDeployments(ctx context.Context, appName string) ([]Deployment, error)
 	Rollback(ctx context.Context, appName string, version string) (*Deployment, error)
 	StreamDeploymentStatus(ctx context.Context, appName, deployID string) (<-chan DeploymentStatusEvent, error)
 
@@ -453,6 +454,20 @@ func (c *HTTPClient) GetDeployment(ctx context.Context, appName, deployID string
 		return nil, err
 	}
 	return &deployment, nil
+}
+
+// ListDeployments returns all deployments for an application.
+func (c *HTTPClient) ListDeployments(ctx context.Context, appName string) ([]Deployment, error) {
+	resp, err := c.doRequest(ctx, http.MethodGet, "/v1/apps/"+appName+"/deployments", nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var deployments []Deployment
+	if err := c.handleResponse(resp, &deployments); err != nil {
+		return nil, err
+	}
+	return deployments, nil
 }
 
 // Rollback reverts to a previous deployment version.
