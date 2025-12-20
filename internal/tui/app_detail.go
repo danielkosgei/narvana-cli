@@ -230,6 +230,13 @@ func (m AppDetailModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case "e":
+		// Open secrets view
+		if m.app != nil {
+			return m, func() tea.Msg { return openSecretsViewMsg{appName: m.app.Name} }
+		}
+		return m, nil
+
 	case "x":
 		// Restart service (legacy key, kept for compatibility)
 		if len(m.services) > 0 && m.cursor < len(m.services) {
