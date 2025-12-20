@@ -378,3 +378,54 @@ func ValidateReplicaCount(value string) error {
 
 	return nil
 }
+
+// NewAddSecretForm creates a form for adding a new secret.
+func NewAddSecretForm(appName string) FormModel {
+	return NewFormModel("Add Secret - "+appName, []FormField{
+		{
+			Label:       "Key",
+			Placeholder: "SECRET_KEY",
+			Required:    true,
+			Validator:   ValidateSecretKey,
+		},
+		{
+			Label:       "Value",
+			Placeholder: "secret value",
+			Required:    true,
+		},
+	})
+}
+
+// ValidateSecretKey validates a secret key.
+// Secret keys must be uppercase alphanumeric with underscores, starting with a letter.
+func ValidateSecretKey(key string) error {
+	if len(key) < 1 || len(key) > 256 {
+		return &FormValidationError{
+			Field:   "Key",
+			Message: "must be between 1 and 256 characters",
+		}
+	}
+
+	// Check for valid characters (uppercase letters, numbers, underscores)
+	for i, c := range key {
+		if i == 0 {
+			// First character must be a letter
+			if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+				return &FormValidationError{
+					Field:   "Key",
+					Message: "must start with a letter",
+				}
+			}
+		} else {
+			// Subsequent characters can be letters, numbers, or underscores
+			if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+				return &FormValidationError{
+					Field:   "Key",
+					Message: "must contain only letters, numbers, and underscores",
+				}
+			}
+		}
+	}
+
+	return nil
+}
