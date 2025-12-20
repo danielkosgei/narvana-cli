@@ -546,3 +546,393 @@ func TestDeleteKeyboardTrigger(t *testing.T) {
 		}
 	})
 }
+
+
+// **Feature: tui-full-features, Property 6: Deploy Form Keyboard Trigger**
+// **Validates: Requirements 3.1**
+// For any dashboard state with an app selected, pressing 'd' SHALL transition
+// the overlay state to show the deployment form.
+func TestDeployFormKeyboardTrigger(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a random number of apps (1-10, need at least one app)
+		numApps := rapid.IntRange(1, 10).Draw(t, "numApps")
+		apps := make([]api.App, numApps)
+		for i := 0; i < numApps; i++ {
+			apps[i] = api.App{
+				ID:     rapid.StringMatching(`[a-f0-9]{8}`).Draw(t, "appID"),
+				Name:   rapid.StringMatching(`[a-z][a-z0-9-]{2,15}`).Draw(t, "appName"),
+				Status: api.AppStatusRunning,
+			}
+		}
+
+		// Select a random app
+		selectedIdx := rapid.IntRange(0, numApps-1).Draw(t, "selectedIdx")
+
+		// Create a model on the dashboard with no overlay
+		model := NewModel(nil)
+		model.viewState = ViewDashboard
+		model.overlay = OverlayNone
+		model.dashboard.SetApps(apps)
+		model.dashboard.SetCursor(selectedIdx)
+
+		// Verify no overlay is active initially
+		if model.GetOverlay() != OverlayNone {
+			t.Fatal("overlay should be OverlayNone initially")
+		}
+
+		// Send 'd' key to the dashboard
+		dKeyMsg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}}
+
+		// Forward to dashboard to get the openDeployFormMsg
+		dashModel, cmd := model.dashboard.Update(dKeyMsg)
+		model.dashboard = dashModel.(DashboardModel)
+
+		// Execute the command to get the message
+		if cmd == nil {
+			t.Fatal("pressing 'd' should return a command")
+		}
+		msg := cmd()
+
+		// Verify the message is openDeployFormMsg with correct app name
+		deployMsg, ok := msg.(openDeployFormMsg)
+		if !ok {
+			t.Fatalf("pressing 'd' should return openDeployFormMsg, got %T", msg)
+		}
+
+		expectedAppName := apps[selectedIdx].Name
+		if deployMsg.appName != expectedAppName {
+			t.Fatalf("deploy form should be for app %q, got %q", expectedAppName, deployMsg.appName)
+		}
+
+		// Now send the message to the main model
+		newModel, _ := model.Update(msg)
+		updatedModel := newModel.(Model)
+
+		// Verify overlay is now OverlayDeploy
+		if updatedModel.GetOverlay() != OverlayDeploy {
+			t.Fatalf("overlay should be OverlayDeploy after pressing 'd', got %v", updatedModel.GetOverlay())
+		}
+
+		// Verify the pending deploy app is set
+		if updatedModel.GetPendingDeployApp() != expectedAppName {
+			t.Fatalf("pending deploy app should be %q, got %q", expectedAppName, updatedModel.GetPendingDeployApp())
+		}
+
+		// Verify the form has the correct title
+		form := updatedModel.GetForm()
+		expectedTitle := "Deploy " + expectedAppName
+		if form.Title != expectedTitle {
+			t.Fatalf("form title should be %q, got %q", expectedTitle, form.Title)
+		}
+
+		// Verify form has Build Type field
+		if len(form.Fields) != 1 {
+			t.Fatalf("form should have 1 field, got %d", len(form.Fields))
+		}
+
+		if form.Fields[0].Label != "Build Type" {
+			t.Fatalf("first field should be 'Build Type', got %q", form.Fields[0].Label)
+		}
+	})
+}
+
+// TestDeployFormNotShownWithNoApps verifies that pressing 'd' with no apps does nothing.
+func TestDeployFormNotShownWithNoApps(t *testing.T) {
+	// Create a model on the dashboard with no apps
+	model := NewModel(nil)
+	model.viewState = ViewDashboard
+	model.overlay = OverlayNone
+	model.dashboard.SetApps([]api.App{})
+
+	// Send 'd' key to the dashboard
+	dKeyMsg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}}
+
+	// Forward to dashboard
+	dashModel, cmd := model.dashboard.Update(dKeyMsg)
+	model.dashboard = dashModel.(DashboardModel)
+
+	// Should not return a command when no apps
+	if cmd != nil {
+		t.Fatal("pressing 'd' with no apps should not return a command")
+	}
+
+	// Overlay should still be none
+	if model.GetOverlay() != OverlayNone {
+		t.Fatalf("overlay should still be OverlayNone, got %v", model.GetOverlay())
+	}
+}
+
+
+// **Feature: tui-full-features, Property 7: Successful Deployment Shows URL**
+// **Validates: Requirements 3.5**
+// For any deployment result with status "succeeded" and a non-empty URL,
+// the rendered output SHALL contain the deployment URL.
+func TestSuccessfulDeploymentShowsURL(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a random app name
+		appName := rapid.StringMatching(`[a-z][a-z0-9-]{2,15}`).Draw(t, "appName")
+
+		// Generate a random URL
+		urlPath := rapid.StringMatching(`[a-z0-9-]{3,10}`).Draw(t, "urlPath")
+		deploymentURL := "https://" + urlPath + ".narvana.app"
+
+		// Create a model
+		model := NewModel(nil)
+		model.viewState = ViewDashboard
+		model.overlay = OverlayNone
+
+		// Send a deployStatusMsg with succeeded status and URL
+		statusMsg := deployStatusMsg{
+			status:  api.DeployStatusSucceeded,
+			url:     deploymentURL,
+			errMsg:  "",
+			appName: appName,
+		}
+
+		newModel, _ := model.Update(statusMsg)
+		updatedModel := newModel.(Model)
+
+		// Verify toast is visible
+		toast := updatedModel.GetToast()
+		if !toast.IsVisible() {
+			t.Fatal("toast should be visible after successful deployment")
+		}
+
+		// Verify toast is success type
+		if toast.GetType() != ToastSuccess {
+			t.Fatalf("toast should be success type, got %v", toast.GetType())
+		}
+
+		// Verify toast message contains the URL
+		if !containsString(toast.GetMessage(), deploymentURL) {
+			t.Fatalf("toast message should contain URL %q, got %q", deploymentURL, toast.GetMessage())
+		}
+	})
+}
+
+// TestSuccessfulDeploymentWithoutURL verifies deployment success without URL still shows success.
+func TestSuccessfulDeploymentWithoutURL(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a random app name
+		appName := rapid.StringMatching(`[a-z][a-z0-9-]{2,15}`).Draw(t, "appName")
+
+		// Create a model
+		model := NewModel(nil)
+		model.viewState = ViewDashboard
+		model.overlay = OverlayNone
+
+		// Send a deployStatusMsg with succeeded status but no URL
+		statusMsg := deployStatusMsg{
+			status:  api.DeployStatusSucceeded,
+			url:     "",
+			errMsg:  "",
+			appName: appName,
+		}
+
+		newModel, _ := model.Update(statusMsg)
+		updatedModel := newModel.(Model)
+
+		// Verify toast is visible
+		toast := updatedModel.GetToast()
+		if !toast.IsVisible() {
+			t.Fatal("toast should be visible after successful deployment")
+		}
+
+		// Verify toast is success type
+		if toast.GetType() != ToastSuccess {
+			t.Fatalf("toast should be success type, got %v", toast.GetType())
+		}
+
+		// Verify toast message contains "succeeded"
+		if !containsString(toast.GetMessage(), "succeeded") {
+			t.Fatalf("toast message should contain 'succeeded', got %q", toast.GetMessage())
+		}
+	})
+}
+
+// **Feature: tui-full-features, Property 8: Failed Deployment Shows Error**
+// **Validates: Requirements 3.6**
+// For any deployment result with status "failed" and a non-empty error,
+// the rendered output SHALL contain the error message.
+func TestFailedDeploymentShowsError(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a random app name
+		appName := rapid.StringMatching(`[a-z][a-z0-9-]{2,15}`).Draw(t, "appName")
+
+		// Generate a random error message
+		errorMsg := rapid.StringMatching(`[a-zA-Z ]{5,30}`).Draw(t, "errorMsg")
+
+		// Create a model
+		model := NewModel(nil)
+		model.viewState = ViewDashboard
+		model.overlay = OverlayNone
+
+		// Send a deployStatusMsg with failed status and error
+		statusMsg := deployStatusMsg{
+			status:  api.DeployStatusFailed,
+			url:     "",
+			errMsg:  errorMsg,
+			appName: appName,
+		}
+
+		newModel, _ := model.Update(statusMsg)
+		updatedModel := newModel.(Model)
+
+		// Verify toast is visible
+		toast := updatedModel.GetToast()
+		if !toast.IsVisible() {
+			t.Fatal("toast should be visible after failed deployment")
+		}
+
+		// Verify toast is error type
+		if toast.GetType() != ToastError {
+			t.Fatalf("toast should be error type, got %v", toast.GetType())
+		}
+
+		// Verify toast message contains the error message
+		if !containsString(toast.GetMessage(), errorMsg) {
+			t.Fatalf("toast message should contain error %q, got %q", errorMsg, toast.GetMessage())
+		}
+	})
+}
+
+// TestFailedDeploymentWithoutError verifies deployment failure without error still shows failure.
+func TestFailedDeploymentWithoutError(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a random app name
+		appName := rapid.StringMatching(`[a-z][a-z0-9-]{2,15}`).Draw(t, "appName")
+
+		// Create a model
+		model := NewModel(nil)
+		model.viewState = ViewDashboard
+		model.overlay = OverlayNone
+
+		// Send a deployStatusMsg with failed status but no error message
+		statusMsg := deployStatusMsg{
+			status:  api.DeployStatusFailed,
+			url:     "",
+			errMsg:  "",
+			appName: appName,
+		}
+
+		newModel, _ := model.Update(statusMsg)
+		updatedModel := newModel.(Model)
+
+		// Verify toast is visible
+		toast := updatedModel.GetToast()
+		if !toast.IsVisible() {
+			t.Fatal("toast should be visible after failed deployment")
+		}
+
+		// Verify toast is error type
+		if toast.GetType() != ToastError {
+			t.Fatalf("toast should be error type, got %v", toast.GetType())
+		}
+
+		// Verify toast message contains "failed"
+		if !containsString(toast.GetMessage(), "failed") {
+			t.Fatalf("toast message should contain 'failed', got %q", toast.GetMessage())
+		}
+	})
+}
+
+// TestDeployErrorMsgShowsError verifies that deployErrorMsg shows error toast.
+func TestDeployErrorMsgShowsError(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a random app name
+		appName := rapid.StringMatching(`[a-z][a-z0-9-]{2,15}`).Draw(t, "appName")
+
+		// Generate a random error message
+		errorMsg := rapid.StringMatching(`[a-zA-Z ]{5,30}`).Draw(t, "errorMsg")
+
+		// Create a model
+		model := NewModel(nil)
+		model.viewState = ViewDashboard
+		model.overlay = OverlayNone
+		model.loading = true
+
+		// Send a deployErrorMsg
+		errMsg := deployErrorMsg{
+			err:     &api.CLIError{Code: api.ErrInternal, Message: errorMsg},
+			appName: appName,
+		}
+
+		newModel, _ := model.Update(errMsg)
+		updatedModel := newModel.(Model)
+
+		// Verify loading is false
+		if updatedModel.IsLoading() {
+			t.Fatal("loading should be false after deploy error")
+		}
+
+		// Verify toast is visible
+		toast := updatedModel.GetToast()
+		if !toast.IsVisible() {
+			t.Fatal("toast should be visible after deploy error")
+		}
+
+		// Verify toast is error type
+		if toast.GetType() != ToastError {
+			t.Fatalf("toast should be error type, got %v", toast.GetType())
+		}
+
+		// Verify toast message contains the error
+		if !containsString(toast.GetMessage(), errorMsg) {
+			t.Fatalf("toast message should contain error %q, got %q", errorMsg, toast.GetMessage())
+		}
+	})
+}
+
+// TestDeployStartedMsgShowsInfo verifies that deployStartedMsg shows info toast.
+func TestDeployStartedMsgShowsInfo(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a random app name
+		appName := rapid.StringMatching(`[a-z][a-z0-9-]{2,15}`).Draw(t, "appName")
+
+		// Create a model
+		model := NewModel(nil)
+		model.viewState = ViewDashboard
+		model.overlay = OverlayNone
+		model.loading = true
+		model.pendingDeployApp = appName
+
+		// Send a deployStartedMsg
+		startedMsg := deployStartedMsg{
+			deployment: &api.Deployment{
+				ID:      "deploy-123",
+				AppName: appName,
+				Status:  api.DeployStatusPending,
+			},
+			appName: appName,
+		}
+
+		newModel, _ := model.Update(startedMsg)
+		updatedModel := newModel.(Model)
+
+		// Verify loading is false
+		if updatedModel.IsLoading() {
+			t.Fatal("loading should be false after deploy started")
+		}
+
+		// Verify pending deploy app is cleared
+		if updatedModel.GetPendingDeployApp() != "" {
+			t.Fatalf("pending deploy app should be cleared, got %q", updatedModel.GetPendingDeployApp())
+		}
+
+		// Verify toast is visible
+		toast := updatedModel.GetToast()
+		if !toast.IsVisible() {
+			t.Fatal("toast should be visible after deploy started")
+		}
+
+		// Verify toast is info type
+		if toast.GetType() != ToastInfo {
+			t.Fatalf("toast should be info type, got %v", toast.GetType())
+		}
+
+		// Verify toast message contains the app name
+		if !containsString(toast.GetMessage(), appName) {
+			t.Fatalf("toast message should contain app name %q, got %q", appName, toast.GetMessage())
+		}
+	})
+}
