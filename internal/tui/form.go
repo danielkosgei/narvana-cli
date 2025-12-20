@@ -2,6 +2,7 @@
 package tui
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -333,4 +334,47 @@ func NewDeployForm(appName string) FormModel {
 			},
 		},
 	})
+}
+
+// NewScaleServiceForm creates a form for scaling a service.
+func NewScaleServiceForm(serviceName string, currentReplicas int) FormModel {
+	return NewFormModel("Scale "+serviceName, []FormField{
+		{
+			Label:       "Replicas",
+			Placeholder: "number of replicas",
+			Value:       fmt.Sprintf("%d", currentReplicas),
+			Required:    true,
+			Validator:   ValidateReplicaCount,
+		},
+	})
+}
+
+// ValidateReplicaCount validates a replica count input.
+// Replica count must be a positive integer.
+func ValidateReplicaCount(value string) error {
+	if value == "" {
+		return &FormValidationError{
+			Field:   "Replicas",
+			Message: "is required",
+		}
+	}
+
+	// Try to parse as integer
+	var replicas int
+	_, err := fmt.Sscanf(value, "%d", &replicas)
+	if err != nil {
+		return &FormValidationError{
+			Field:   "Replicas",
+			Message: "must be a valid number",
+		}
+	}
+
+	if replicas < 0 {
+		return &FormValidationError{
+			Field:   "Replicas",
+			Message: "must be a non-negative integer",
+		}
+	}
+
+	return nil
 }
