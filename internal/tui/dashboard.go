@@ -181,6 +181,19 @@ type openLogViewerMsg struct {
 	appName string
 }
 
+// openCreateAppFormMsg signals to open the create app form.
+type openCreateAppFormMsg struct{}
+
+// openDeleteAppDialogMsg signals to open the delete app confirmation dialog.
+type openDeleteAppDialogMsg struct {
+	appName string
+}
+
+// openDeployFormMsg signals to open the deploy form.
+type openDeployFormMsg struct {
+	appName string
+}
+
 // handleKeyPress processes keyboard input.
 func (m DashboardModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
@@ -207,9 +220,24 @@ func (m DashboardModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case "c":
+		// Open create app form
+		return m, func() tea.Msg { return openCreateAppFormMsg{} }
+
 	case "d":
-		// Initiate deployment (would trigger deploy workflow)
-		// For now, this is a placeholder
+		// Initiate deployment
+		if len(m.apps) > 0 && m.cursor < len(m.apps) {
+			appName := m.apps[m.cursor].Name
+			return m, func() tea.Msg { return openDeployFormMsg{appName: appName} }
+		}
+		return m, nil
+
+	case "x":
+		// Open delete app confirmation dialog
+		if len(m.apps) > 0 && m.cursor < len(m.apps) {
+			appName := m.apps[m.cursor].Name
+			return m, func() tea.Msg { return openDeleteAppDialogMsg{appName: appName} }
+		}
 		return m, nil
 
 	case "l":
