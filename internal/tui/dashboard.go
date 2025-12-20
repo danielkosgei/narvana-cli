@@ -154,6 +154,16 @@ func (m DashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// openAppDetailMsg signals navigation to app detail view.
+type openAppDetailMsg struct {
+	app *api.App
+}
+
+// openLogViewerMsg signals navigation to log viewer.
+type openLogViewerMsg struct {
+	appName string
+}
+
 // handleKeyPress processes keyboard input.
 func (m DashboardModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
@@ -173,15 +183,24 @@ func (m DashboardModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "enter":
-		// Navigate to app detail view (to be implemented in task 12)
+		// Navigate to app detail view
+		if len(m.apps) > 0 && m.cursor < len(m.apps) {
+			app := m.apps[m.cursor]
+			return m, func() tea.Msg { return openAppDetailMsg{app: &app} }
+		}
 		return m, nil
 
 	case "d":
-		// Initiate deployment (to be implemented in task 12)
+		// Initiate deployment (would trigger deploy workflow)
+		// For now, this is a placeholder
 		return m, nil
 
 	case "l":
-		// Open log viewer (to be implemented in task 12)
+		// Open log viewer
+		if len(m.apps) > 0 && m.cursor < len(m.apps) {
+			appName := m.apps[m.cursor].Name
+			return m, func() tea.Msg { return openLogViewerMsg{appName: appName} }
+		}
 		return m, nil
 
 	case "r":
