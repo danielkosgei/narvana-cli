@@ -4,8 +4,85 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/narvanalabs/narvana-cli/internal/api"
 	"pgregory.net/rapid"
 )
+
+// **Feature: tui-full-features, Property 1: Create Form Keyboard Trigger**
+// **Validates: Requirements 1.1**
+// For any dashboard state with apps loaded, pressing 'c' SHALL transition
+// the overlay state to show the create app form.
+func TestCreateFormKeyboardTrigger(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a random number of apps (0-10)
+		numApps := rapid.IntRange(0, 10).Draw(t, "numApps")
+		apps := make([]api.App, numApps)
+		for i := 0; i < numApps; i++ {
+			apps[i] = api.App{
+				ID:     rapid.StringMatching(`[a-f0-9]{8}`).Draw(t, "appID"),
+				Name:   rapid.StringMatching(`[a-z][a-z0-9-]{2,15}`).Draw(t, "appName"),
+				Status: api.AppStatusRunning,
+			}
+		}
+
+		// Create a model on the dashboard with no overlay
+		model := NewModel(nil)
+		model.viewState = ViewDashboard
+		model.overlay = OverlayNone
+		model.dashboard.SetApps(apps)
+
+		// Verify no overlay is active initially
+		if model.GetOverlay() != OverlayNone {
+			t.Fatal("overlay should be OverlayNone initially")
+		}
+
+		// Send 'c' key to the dashboard
+		cKeyMsg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}}
+
+		// First, forward to dashboard to get the openCreateAppFormMsg
+		dashModel, cmd := model.dashboard.Update(cKeyMsg)
+		model.dashboard = dashModel.(DashboardModel)
+
+		// Execute the command to get the message
+		if cmd == nil {
+			t.Fatal("pressing 'c' should return a command")
+		}
+		msg := cmd()
+
+		// Verify the message is openCreateAppFormMsg
+		if _, ok := msg.(openCreateAppFormMsg); !ok {
+			t.Fatalf("pressing 'c' should return openCreateAppFormMsg, got %T", msg)
+		}
+
+		// Now send the message to the main model
+		newModel, _ := model.Update(msg)
+		updatedModel := newModel.(Model)
+
+		// Verify overlay is now OverlayCreateApp
+		if updatedModel.GetOverlay() != OverlayCreateApp {
+			t.Fatalf("overlay should be OverlayCreateApp after pressing 'c', got %v", updatedModel.GetOverlay())
+		}
+
+		// Verify the form has the correct fields
+		form := updatedModel.GetForm()
+		if form.Title != "Create Application" {
+			t.Fatalf("form title should be 'Create Application', got %q", form.Title)
+		}
+
+		// Verify form has Name and Git Repo fields
+		if len(form.Fields) != 2 {
+			t.Fatalf("form should have 2 fields, got %d", len(form.Fields))
+		}
+
+		if form.Fields[0].Label != "Name" {
+			t.Fatalf("first field should be 'Name', got %q", form.Fields[0].Label)
+		}
+
+		if form.Fields[1].Label != "Git Repo" {
+			t.Fatalf("second field should be 'Git Repo', got %q", form.Fields[1].Label)
+		}
+	})
+}
 
 // **Feature: tui-full-features, Property 3: Escape Cancels Forms**
 // **Validates: Requirements 1.5, 2.4, 9.4**

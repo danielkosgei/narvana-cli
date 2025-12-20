@@ -82,6 +82,40 @@ func (m Model) scheduleRefresh() tea.Cmd {
 // quitMsg signals the application should quit.
 type quitMsg struct{}
 
+// appCreatedMsg is sent when an app is successfully created.
+type appCreatedMsg struct {
+	app *api.App
+}
+
+// appCreateErrorMsg is sent when app creation fails.
+type appCreateErrorMsg struct {
+	err error
+}
+
+// createApp creates a new application via the API.
+func (m Model) createApp(name, gitRepo string) tea.Cmd {
+	return func() tea.Msg {
+		if m.apiClient == nil {
+			return appCreateErrorMsg{err: &api.CLIError{
+				Code:    api.ErrConnection,
+				Message: "API client not initialized",
+			}}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		app, err := m.apiClient.CreateApp(ctx, api.CreateAppRequest{
+			Name:    name,
+			GitRepo: gitRepo,
+		})
+		if err != nil {
+			return appCreateErrorMsg{err: err}
+		}
+		return appCreatedMsg{app: app}
+	}
+}
+
 // Update handles messages for the main TUI model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
@@ -155,6 +189,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.dashboard.err = nil
 		return m, tea.Batch(m.dashboard.spinner.Tick, m.dashboard.loadApps())
 
+	case openCreateAppFormMsg:
+		// Open create app form overlay
+		m.overlay = OverlayCreateApp
+		m.form = NewCreateAppForm()
+		return m, m.form.Init()
+
+	case openDeleteAppDialogMsg:
+		// Open delete app confirmation dialog
+		m.overlay = OverlayDeleteApp
+		m.dialog = NewConfirmDialog(
+			"Delete Application",
+			"Are you sure you want to delete '"+msg.appName+"'? This action cannot be undone.",
+		)
+		return m, nil
+
+	case openDeployFormMsg:
+		// Open deploy form overlay
+		m.overlay = OverlayDeploy
+		m.form = NewDeployForm(msg.appName)
+		return m, m.form.Init()
+
 	case quitMsg:
 		return m, tea.Quit
 
@@ -162,6 +217,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Close overlay on cancel
 		m.overlay = OverlayNone
 		return m, nil
+
+	case appCreatedMsg:
+		// App created successfully - show success toast and refresh dashboard
+		m.toast = NewSuccessToast("Application '" + msg.app.Name + "' created successfully")
+		m.dashboard.loading = true
+		m.dashboard.err = nil
+		return m, tea.Batch(m.toast.Init(), m.dashboard.spinner.Tick, m.dashboard.loadApps())
+
+	case appCreateErrorMsg:
+		// App creation failed - show error toast
+		errMsg := "Failed to create application"
+		if msg.err != nil {
+			errMsg = msg.err.Error()
+		}
+		m.toast = NewErrorToast(errMsg)
+		return m, m.toast.Init()
 
 	case ToastDismissedMsg:
 		// Toast already handled above
@@ -228,7 +299,16 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 		// Form overlays
 		newForm, cmd := m.form.Update(msg)
 		m.form = newForm
-		if m.form.IsSubmitted() || m.form.IsCancelled() {
+		if m.form.IsSubmitted() {
+			// Handle form submission based on overlay type
+			switch m.overlay {
+			case OverlayCreateApp:
+				// Create app via API
+				values := m.form.Values()
+				cmds = append(cmds, m.createApp(values["Name"], values["Git Repo"]))
+			}
+			m.overlay = OverlayNone
+		} else if m.form.IsCancelled() {
 			m.overlay = OverlayNone
 		}
 		if cmd != nil {
