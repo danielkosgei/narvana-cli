@@ -368,7 +368,7 @@ func (c *HTTPClient) handleResponse(resp *http.Response, result interface{}) err
 
 // ValidateToken validates the current authentication token.
 func (c *HTTPClient) ValidateToken(ctx context.Context) error {
-	resp, err := c.doRequest(ctx, http.MethodGet, "/api/v1/auth/validate", nil)
+	resp, err := c.doRequest(ctx, http.MethodGet, "/v1/auth/validate", nil)
 	if err != nil {
 		return err
 	}
@@ -377,7 +377,7 @@ func (c *HTTPClient) ValidateToken(ctx context.Context) error {
 
 // ListApps returns all applications for the authenticated user.
 func (c *HTTPClient) ListApps(ctx context.Context) ([]App, error) {
-	resp, err := c.doRequest(ctx, http.MethodGet, "/api/v1/apps", nil)
+	resp, err := c.doRequest(ctx, http.MethodGet, "/v1/apps", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -391,7 +391,7 @@ func (c *HTTPClient) ListApps(ctx context.Context) ([]App, error) {
 
 // GetApp returns a specific application by name.
 func (c *HTTPClient) GetApp(ctx context.Context, name string) (*App, error) {
-	resp, err := c.doRequest(ctx, http.MethodGet, "/api/v1/apps/"+name, nil)
+	resp, err := c.doRequest(ctx, http.MethodGet, "/v1/apps/"+name, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +405,7 @@ func (c *HTTPClient) GetApp(ctx context.Context, name string) (*App, error) {
 
 // CreateApp creates a new application.
 func (c *HTTPClient) CreateApp(ctx context.Context, req CreateAppRequest) (*App, error) {
-	resp, err := c.doRequest(ctx, http.MethodPost, "/api/v1/apps", req)
+	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/apps", req)
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +419,7 @@ func (c *HTTPClient) CreateApp(ctx context.Context, req CreateAppRequest) (*App,
 
 // DeleteApp deletes an application by name.
 func (c *HTTPClient) DeleteApp(ctx context.Context, name string) error {
-	resp, err := c.doRequest(ctx, http.MethodDelete, "/api/v1/apps/"+name, nil)
+	resp, err := c.doRequest(ctx, http.MethodDelete, "/v1/apps/"+name, nil)
 	if err != nil {
 		return err
 	}
@@ -429,7 +429,7 @@ func (c *HTTPClient) DeleteApp(ctx context.Context, name string) error {
 
 // Deploy triggers a deployment for an application.
 func (c *HTTPClient) Deploy(ctx context.Context, appName string, opts DeployOptions) (*Deployment, error) {
-	resp, err := c.doRequest(ctx, http.MethodPost, "/api/v1/apps/"+appName+"/deployments", opts)
+	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/apps/"+appName+"/deployments", opts)
 	if err != nil {
 		return nil, err
 	}
@@ -443,7 +443,7 @@ func (c *HTTPClient) Deploy(ctx context.Context, appName string, opts DeployOpti
 
 // GetDeployment returns a specific deployment.
 func (c *HTTPClient) GetDeployment(ctx context.Context, appName, deployID string) (*Deployment, error) {
-	resp, err := c.doRequest(ctx, http.MethodGet, "/api/v1/apps/"+appName+"/deployments/"+deployID, nil)
+	resp, err := c.doRequest(ctx, http.MethodGet, "/v1/apps/"+appName+"/deployments/"+deployID, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -462,7 +462,7 @@ func (c *HTTPClient) Rollback(ctx context.Context, appName string, version strin
 		body["version"] = version
 	}
 
-	resp, err := c.doRequest(ctx, http.MethodPost, "/api/v1/apps/"+appName+"/rollback", body)
+	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/apps/"+appName+"/rollback", body)
 	if err != nil {
 		return nil, err
 	}
@@ -477,7 +477,7 @@ func (c *HTTPClient) Rollback(ctx context.Context, appName string, version strin
 
 // ListServices returns all services for an application.
 func (c *HTTPClient) ListServices(ctx context.Context, appName string) ([]Service, error) {
-	resp, err := c.doRequest(ctx, http.MethodGet, "/api/v1/apps/"+appName+"/services", nil)
+	resp, err := c.doRequest(ctx, http.MethodGet, "/v1/apps/"+appName+"/services", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -492,7 +492,7 @@ func (c *HTTPClient) ListServices(ctx context.Context, appName string) ([]Servic
 // ScaleService adjusts the replica count for a service.
 func (c *HTTPClient) ScaleService(ctx context.Context, appName, serviceName string, replicas int) error {
 	body := map[string]int{"replicas": replicas}
-	resp, err := c.doRequest(ctx, http.MethodPatch, "/api/v1/apps/"+appName+"/services/"+serviceName+"/scale", body)
+	resp, err := c.doRequest(ctx, http.MethodPatch, "/v1/apps/"+appName+"/services/"+serviceName+"/scale", body)
 	if err != nil {
 		return err
 	}
@@ -501,7 +501,7 @@ func (c *HTTPClient) ScaleService(ctx context.Context, appName, serviceName stri
 
 // RestartService restarts a specific service.
 func (c *HTTPClient) RestartService(ctx context.Context, appName, serviceName string) error {
-	resp, err := c.doRequest(ctx, http.MethodPost, "/api/v1/apps/"+appName+"/services/"+serviceName+"/restart", nil)
+	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/apps/"+appName+"/services/"+serviceName+"/restart", nil)
 	if err != nil {
 		return err
 	}
@@ -510,7 +510,7 @@ func (c *HTTPClient) RestartService(ctx context.Context, appName, serviceName st
 
 // GetLogs returns logs for an application.
 func (c *HTTPClient) GetLogs(ctx context.Context, appName string, opts LogOptions) ([]LogEntry, error) {
-	path := "/api/v1/apps/" + appName + "/logs"
+	path := "/v1/apps/" + appName + "/logs"
 	query := ""
 	if opts.Service != "" {
 		query += "service=" + opts.Service
@@ -540,7 +540,7 @@ func (c *HTTPClient) GetLogs(ctx context.Context, appName string, opts LogOption
 
 // StreamDeploymentStatus streams deployment status updates using Server-Sent Events.
 func (c *HTTPClient) StreamDeploymentStatus(ctx context.Context, appName, deployID string) (<-chan DeploymentStatusEvent, error) {
-	url := c.baseURL + "/api/v1/apps/" + appName + "/deployments/" + deployID + "/stream"
+	url := c.baseURL + "/v1/apps/" + appName + "/deployments/" + deployID + "/stream"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, &CLIError{
@@ -605,7 +605,7 @@ func (c *HTTPClient) readSSEStream(ctx context.Context, body io.ReadCloser, ch c
 
 // StreamLogs streams log entries in real-time using Server-Sent Events.
 func (c *HTTPClient) StreamLogs(ctx context.Context, appName string, opts LogOptions) (<-chan LogEntry, error) {
-	path := "/api/v1/apps/" + appName + "/logs/stream"
+	path := "/v1/apps/" + appName + "/logs/stream"
 	query := ""
 	if opts.Service != "" {
 		query += "service=" + opts.Service
