@@ -20,6 +20,23 @@ const (
 	ViewDashboard ViewState = iota
 	ViewAppDetail
 	ViewLogs
+	ViewSecrets
+	ViewRollback
+)
+
+// OverlayState represents the current overlay in the TUI.
+type OverlayState int
+
+const (
+	OverlayNone OverlayState = iota
+	OverlayCreateApp
+	OverlayDeleteApp
+	OverlayDeploy
+	OverlayScale
+	OverlayRestartConfirm
+	OverlayAddSecret
+	OverlayDeleteSecret
+	OverlayHelp
 )
 
 // DashboardModel represents the main TUI dashboard.
