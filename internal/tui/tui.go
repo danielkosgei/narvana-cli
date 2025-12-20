@@ -40,6 +40,12 @@ type Model struct {
 	// Pending delete app name (for delete confirmation)
 	pendingDeleteApp string
 
+	// Pending deploy app name (for deployment)
+	pendingDeployApp string
+
+	// Current deployment (for tracking status)
+	currentDeployment *api.Deployment
+
 	// Refresh ticker
 	refreshInterval time.Duration
 
@@ -106,6 +112,26 @@ type appDeleteErrorMsg struct {
 	appName string
 }
 
+// deployStartedMsg is sent when a deployment is triggered.
+type deployStartedMsg struct {
+	deployment *api.Deployment
+	appName    string
+}
+
+// deployErrorMsg is sent when deployment fails.
+type deployErrorMsg struct {
+	err     error
+	appName string
+}
+
+// deployStatusMsg is sent when deployment status is updated.
+type deployStatusMsg struct {
+	status  api.DeploymentStatus
+	url     string
+	errMsg  string
+	appName string
+}
+
 // createApp creates a new application via the API.
 func (m Model) createApp(name, gitRepo string) tea.Cmd {
 	return func() tea.Msg {
@@ -151,6 +177,32 @@ func (m Model) deleteApp(name string) tea.Cmd {
 			return appDeleteErrorMsg{err: err, appName: name}
 		}
 		return appDeletedMsg{appName: name}
+	}
+}
+
+// deployApp triggers a deployment for an application via the API.
+func (m Model) deployApp(appName string, buildType api.BuildType) tea.Cmd {
+	return func() tea.Msg {
+		if m.apiClient == nil {
+			return deployErrorMsg{
+				err: &api.CLIError{
+					Code:    api.ErrConnection,
+					Message: "API client not initialized",
+				},
+				appName: appName,
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		deployment, err := m.apiClient.Deploy(ctx, appName, api.DeployOptions{
+			BuildType: buildType,
+		})
+		if err != nil {
+			return deployErrorMsg{err: err, appName: appName}
+		}
+		return deployStartedMsg{deployment: deployment, appName: appName}
 	}
 }
 
@@ -246,6 +298,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case openDeployFormMsg:
 		// Open deploy form overlay
 		m.overlay = OverlayDeploy
+		m.pendingDeployApp = msg.appName
 		m.form = NewDeployForm(msg.appName)
 		return m, m.form.Init()
 
@@ -290,6 +343,51 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.toast = NewErrorToast(errMsg)
 		return m, m.toast.Init()
+
+	case deployStartedMsg:
+		// Deployment started - show info toast and store deployment
+		m.loading = false
+		m.pendingDeployApp = ""
+		m.currentDeployment = msg.deployment
+		m.toast = NewInfoToast("Deployment started for '" + msg.appName + "'")
+		// Refresh dashboard to show deploying status
+		m.dashboard.loading = true
+		m.dashboard.err = nil
+		return m, tea.Batch(m.toast.Init(), m.dashboard.spinner.Tick, m.dashboard.loadApps())
+
+	case deployErrorMsg:
+		// Deployment failed - show error toast
+		m.loading = false
+		m.pendingDeployApp = ""
+		errMsg := "Failed to deploy application"
+		if msg.err != nil {
+			errMsg = msg.err.Error()
+		}
+		m.toast = NewErrorToast(errMsg)
+		return m, m.toast.Init()
+
+	case deployStatusMsg:
+		// Deployment status update
+		m.loading = false
+		if msg.status == api.DeployStatusSucceeded {
+			// Show success toast with URL
+			successMsg := "Deployment succeeded"
+			if msg.url != "" {
+				successMsg = "Deployment succeeded: " + msg.url
+			}
+			m.toast = NewSuccessToast(successMsg)
+		} else if msg.status == api.DeployStatusFailed {
+			// Show error toast with error message
+			errMsg := "Deployment failed"
+			if msg.errMsg != "" {
+				errMsg = "Deployment failed: " + msg.errMsg
+			}
+			m.toast = NewErrorToast(errMsg)
+		}
+		// Refresh dashboard to show updated status
+		m.dashboard.loading = true
+		m.dashboard.err = nil
+		return m, tea.Batch(m.toast.Init(), m.dashboard.spinner.Tick, m.dashboard.loadApps())
 
 	case ToastDismissedMsg:
 		// Toast already handled above
@@ -363,10 +461,20 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 				// Create app via API
 				values := m.form.Values()
 				cmds = append(cmds, m.createApp(values["Name"], values["Git Repo"]))
+			case OverlayDeploy:
+				// Deploy app via API
+				values := m.form.Values()
+				buildType := api.BuildTypeOCI
+				if values["Build Type"] == "pure-nix" {
+					buildType = api.BuildTypePureNix
+				}
+				m.loading = true
+				cmds = append(cmds, m.deployApp(m.pendingDeployApp, buildType))
 			}
 			m.overlay = OverlayNone
 		} else if m.form.IsCancelled() {
 			m.overlay = OverlayNone
+			m.pendingDeployApp = ""
 		}
 		if cmd != nil {
 			cmds = append(cmds, cmd)
@@ -726,6 +834,36 @@ func (m Model) GetPendingDeleteApp() string {
 // SetPendingDeleteApp sets the pending delete app name (for testing).
 func (m *Model) SetPendingDeleteApp(appName string) {
 	m.pendingDeleteApp = appName
+}
+
+// GetPendingDeployApp returns the pending deploy app name (for testing).
+func (m Model) GetPendingDeployApp() string {
+	return m.pendingDeployApp
+}
+
+// SetPendingDeployApp sets the pending deploy app name (for testing).
+func (m *Model) SetPendingDeployApp(appName string) {
+	m.pendingDeployApp = appName
+}
+
+// GetCurrentDeployment returns the current deployment (for testing).
+func (m Model) GetCurrentDeployment() *api.Deployment {
+	return m.currentDeployment
+}
+
+// SetCurrentDeployment sets the current deployment (for testing).
+func (m *Model) SetCurrentDeployment(deployment *api.Deployment) {
+	m.currentDeployment = deployment
+}
+
+// IsLoading returns the loading state (for testing).
+func (m Model) IsLoading() bool {
+	return m.loading
+}
+
+// SetLoading sets the loading state (for testing).
+func (m *Model) SetLoading(loading bool) {
+	m.loading = loading
 }
 
 // ShowToast displays a toast notification.
