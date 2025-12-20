@@ -24,6 +24,7 @@ type Model struct {
 	appDetail AppDetailModel
 	logViewer LogViewerModel
 	rollback  RollbackModel
+	secrets   SecretsModel
 
 	// Overlay state
 	overlay    OverlayState
@@ -57,6 +58,10 @@ type Model struct {
 	// Pending restart service info
 	pendingRestartApp     string
 	pendingRestartService string
+
+	// Pending secret info
+	pendingSecretApp string
+	pendingSecretKey string
 
 	// Current deployment (for tracking status)
 	currentDeployment *api.Deployment
@@ -329,6 +334,58 @@ func (m Model) restartService(appName, serviceName string) tea.Cmd {
 	}
 }
 
+// createSecret creates a new secret via the API.
+func (m Model) createSecret(appName, key, value string) tea.Cmd {
+	return func() tea.Msg {
+		if m.apiClient == nil {
+			return secretCreateErrorMsg{
+				err: &api.CLIError{
+					Code:    api.ErrConnection,
+					Message: "API client not initialized",
+				},
+				appName: appName,
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		secret, err := m.apiClient.CreateSecret(ctx, appName, api.CreateSecretRequest{
+			Key:   key,
+			Value: value,
+		})
+		if err != nil {
+			return secretCreateErrorMsg{err: err, appName: appName}
+		}
+		return secretCreatedMsg{secret: secret, appName: appName}
+	}
+}
+
+// deleteSecret deletes a secret via the API.
+func (m Model) deleteSecret(appName, key string) tea.Cmd {
+	return func() tea.Msg {
+		if m.apiClient == nil {
+			return secretDeleteErrorMsg{
+				err: &api.CLIError{
+					Code:    api.ErrConnection,
+					Message: "API client not initialized",
+				},
+				appName:   appName,
+				secretKey: key,
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		err := m.apiClient.DeleteSecret(ctx, appName, key)
+		if err != nil {
+			return secretDeleteErrorMsg{err: err, appName: appName, secretKey: key}
+		}
+		return secretDeletedMsg{secretKey: key, appName: appName}
+	}
+}
+
 // Update handles messages for the main TUI model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
@@ -400,6 +457,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.helpBar.SetItems(RollbackViewHelpItems())
 		return m, m.rollback.Init()
 
+	case openSecretsViewMsg:
+		// Navigate to secrets view
+		m.pushViewHistory()
+		m.viewState = ViewSecrets
+		m.secrets = NewSecretsModel(msg.appName, m.apiClient)
+		m.helpBar.SetItems(SecretsViewHelpItems())
+		return m, m.secrets.Init()
+
 	case backToDashboardMsg, backFromLogsMsg:
 		// Navigate back to dashboard
 		m.viewState = ViewDashboard
@@ -412,6 +477,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case backFromRollbackMsg:
 		// Navigate back from rollback view
+		return m.goBack()
+
+	case backFromSecretsMsg:
+		// Navigate back from secrets view
 		return m.goBack()
 
 	case openCreateAppFormMsg:
@@ -638,6 +707,72 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.toast = NewErrorToast(errMsg)
 		return m, m.toast.Init()
 
+	case openAddSecretFormMsg:
+		// Open add secret form overlay
+		m.overlay = OverlayAddSecret
+		m.pendingSecretApp = msg.appName
+		m.form = NewAddSecretForm(msg.appName)
+		return m, m.form.Init()
+
+	case openDeleteSecretDialogMsg:
+		// Open delete secret confirmation dialog
+		m.overlay = OverlayDeleteSecret
+		m.pendingSecretApp = msg.appName
+		m.pendingSecretKey = msg.secretKey
+		m.dialog = NewConfirmDialog(
+			"Delete Secret",
+			"Are you sure you want to delete secret '"+msg.secretKey+"'? This action cannot be undone.",
+		)
+		return m, nil
+
+	case secretCreatedMsg:
+		// Secret created successfully - show success toast and refresh secrets
+		m.loading = false
+		m.pendingSecretApp = ""
+		m.toast = NewSuccessToast("Secret '" + msg.secret.Key + "' created successfully")
+		// Refresh the secrets view if we're there
+		if m.viewState == ViewSecrets {
+			m.secrets.loading = true
+			return m, tea.Batch(m.toast.Init(), m.secrets.spinner.Tick, m.secrets.loadSecrets())
+		}
+		return m, m.toast.Init()
+
+	case secretCreateErrorMsg:
+		// Secret creation failed - show error toast
+		m.loading = false
+		m.pendingSecretApp = ""
+		errMsg := "Failed to create secret"
+		if msg.err != nil {
+			errMsg = msg.err.Error()
+		}
+		m.toast = NewErrorToast(errMsg)
+		return m, m.toast.Init()
+
+	case secretDeletedMsg:
+		// Secret deleted successfully - show success toast and refresh secrets
+		m.loading = false
+		m.pendingSecretApp = ""
+		m.pendingSecretKey = ""
+		m.toast = NewSuccessToast("Secret '" + msg.secretKey + "' deleted successfully")
+		// Refresh the secrets view if we're there
+		if m.viewState == ViewSecrets {
+			m.secrets.loading = true
+			return m, tea.Batch(m.toast.Init(), m.secrets.spinner.Tick, m.secrets.loadSecrets())
+		}
+		return m, m.toast.Init()
+
+	case secretDeleteErrorMsg:
+		// Secret deletion failed - show error toast
+		m.loading = false
+		m.pendingSecretApp = ""
+		m.pendingSecretKey = ""
+		errMsg := "Failed to delete secret"
+		if msg.err != nil {
+			errMsg = msg.err.Error()
+		}
+		m.toast = NewErrorToast(errMsg)
+		return m, m.toast.Init()
+
 	case ToastDismissedMsg:
 		// Toast already handled above
 		return m, tea.Batch(cmds...)
@@ -668,6 +803,11 @@ func (m Model) forwardToCurrentView(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ViewRollback:
 		newRollback, cmd := m.rollback.Update(msg)
 		m.rollback = newRollback.(RollbackModel)
+		return m, cmd
+
+	case ViewSecrets:
+		newSecrets, cmd := m.secrets.Update(msg)
+		m.secrets = newSecrets.(SecretsModel)
 		return m, cmd
 	}
 
@@ -724,11 +864,17 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 				}
 				m.loading = true
 				cmds = append(cmds, m.deployApp(m.pendingDeployApp, buildType))
+			case OverlayAddSecret:
+				// Create secret via API
+				values := m.form.Values()
+				m.loading = true
+				cmds = append(cmds, m.createSecret(m.pendingSecretApp, values["Key"], values["Value"]))
 			}
 			m.overlay = OverlayNone
 		} else if m.form.IsCancelled() {
 			m.overlay = OverlayNone
 			m.pendingDeployApp = ""
+			m.pendingSecretApp = ""
 		}
 		if cmd != nil {
 			cmds = append(cmds, cmd)
@@ -747,11 +893,19 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 				if m.pendingDeleteApp != "" {
 					cmds = append(cmds, m.deleteApp(m.pendingDeleteApp))
 				}
+			case OverlayDeleteSecret:
+				// Trigger delete secret API call
+				if m.pendingSecretApp != "" && m.pendingSecretKey != "" {
+					m.loading = true
+					cmds = append(cmds, m.deleteSecret(m.pendingSecretApp, m.pendingSecretKey))
+				}
 			}
 			m.overlay = OverlayNone
 		} else if m.dialog.IsCancelled() {
 			m.overlay = OverlayNone
 			m.pendingDeleteApp = ""
+			m.pendingSecretApp = ""
+			m.pendingSecretKey = ""
 		}
 		if cmd != nil {
 			cmds = append(cmds, cmd)
@@ -915,6 +1069,8 @@ func (m Model) View() string {
 		baseView = m.logViewer.View()
 	case ViewRollback:
 		baseView = m.rollback.View()
+	case ViewSecrets:
+		baseView = m.secrets.View()
 	default:
 		baseView = m.dashboard.View()
 	}
