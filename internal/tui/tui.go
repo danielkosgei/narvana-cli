@@ -3,6 +3,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -47,6 +48,15 @@ type Model struct {
 	// Pending rollback info (for rollback confirmation)
 	pendingRollbackApp      string
 	pendingRollbackVersion  string
+
+	// Pending scale service info
+	pendingScaleApp     string
+	pendingScaleService string
+	pendingScaleReplicas int
+
+	// Pending restart service info
+	pendingRestartApp     string
+	pendingRestartService string
 
 	// Current deployment (for tracking status)
 	currentDeployment *api.Deployment
@@ -135,6 +145,40 @@ type deployStatusMsg struct {
 	url     string
 	errMsg  string
 	appName string
+}
+
+// scaleServiceMsg is sent when a service scale operation is triggered.
+type scaleServiceMsg struct {
+	appName     string
+	serviceName string
+	replicas    int
+}
+
+// serviceScaledMsg is sent when a service is successfully scaled.
+type serviceScaledMsg struct {
+	appName     string
+	serviceName string
+	replicas    int
+}
+
+// serviceScaleErrorMsg is sent when service scaling fails.
+type serviceScaleErrorMsg struct {
+	err         error
+	appName     string
+	serviceName string
+}
+
+// serviceRestartedMsg is sent when a service is successfully restarted.
+type serviceRestartedMsg struct {
+	appName     string
+	serviceName string
+}
+
+// serviceRestartErrorMsg is sent when service restart fails.
+type serviceRestartErrorMsg struct {
+	err         error
+	appName     string
+	serviceName string
 }
 
 // createApp creates a new application via the API.
@@ -232,6 +276,56 @@ func (m Model) rollbackApp(appName string, version string) tea.Cmd {
 			return rollbackErrorMsg{err: err, appName: appName}
 		}
 		return rollbackStartedMsg{deployment: deployment, appName: appName}
+	}
+}
+
+// scaleService scales a service via the API.
+func (m Model) scaleService(appName, serviceName string, replicas int) tea.Cmd {
+	return func() tea.Msg {
+		if m.apiClient == nil {
+			return serviceScaleErrorMsg{
+				err: &api.CLIError{
+					Code:    api.ErrConnection,
+					Message: "API client not initialized",
+				},
+				appName:     appName,
+				serviceName: serviceName,
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		err := m.apiClient.ScaleService(ctx, appName, serviceName, replicas)
+		if err != nil {
+			return serviceScaleErrorMsg{err: err, appName: appName, serviceName: serviceName}
+		}
+		return serviceScaledMsg{appName: appName, serviceName: serviceName, replicas: replicas}
+	}
+}
+
+// restartService restarts a service via the API.
+func (m Model) restartService(appName, serviceName string) tea.Cmd {
+	return func() tea.Msg {
+		if m.apiClient == nil {
+			return serviceRestartErrorMsg{
+				err: &api.CLIError{
+					Code:    api.ErrConnection,
+					Message: "API client not initialized",
+				},
+				appName:     appName,
+				serviceName: serviceName,
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		err := m.apiClient.RestartService(ctx, appName, serviceName)
+		if err != nil {
+			return serviceRestartErrorMsg{err: err, appName: appName, serviceName: serviceName}
+		}
+		return serviceRestartedMsg{appName: appName, serviceName: serviceName}
 	}
 }
 
@@ -470,6 +564,80 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.toast = NewErrorToast(errMsg)
 		return m, m.toast.Init()
 
+	case openScaleServiceFormMsg:
+		// Open scale service form overlay
+		m.overlay = OverlayScale
+		m.pendingScaleApp = msg.appName
+		m.pendingScaleService = msg.serviceName
+		m.pendingScaleReplicas = msg.replicas
+		m.form = NewScaleServiceForm(msg.serviceName, msg.replicas)
+		return m, m.form.Init()
+
+	case openRestartServiceDialogMsg:
+		// Open restart service confirmation dialog
+		m.overlay = OverlayRestartConfirm
+		m.pendingRestartApp = msg.appName
+		m.pendingRestartService = msg.serviceName
+		m.dialog = NewConfirmDialog(
+			"Restart Service",
+			"Are you sure you want to restart '"+msg.serviceName+"'?",
+		)
+		return m, nil
+
+	case serviceScaledMsg:
+		// Service scaled successfully - show success toast and refresh services
+		m.loading = false
+		m.pendingScaleApp = ""
+		m.pendingScaleService = ""
+		m.pendingScaleReplicas = 0
+		m.toast = NewSuccessToast("Service '" + msg.serviceName + "' scaled to " + fmt.Sprintf("%d", msg.replicas) + " replicas")
+		// Refresh the app detail view if we're there
+		if m.viewState == ViewAppDetail {
+			m.appDetail.loading = true
+			m.appDetail.err = nil
+			return m, tea.Batch(m.toast.Init(), m.appDetail.spinner.Tick, m.appDetail.loadServices())
+		}
+		return m, m.toast.Init()
+
+	case serviceScaleErrorMsg:
+		// Service scaling failed - show error toast
+		m.loading = false
+		m.pendingScaleApp = ""
+		m.pendingScaleService = ""
+		m.pendingScaleReplicas = 0
+		errMsg := "Failed to scale service"
+		if msg.err != nil {
+			errMsg = msg.err.Error()
+		}
+		m.toast = NewErrorToast(errMsg)
+		return m, m.toast.Init()
+
+	case serviceRestartedMsg:
+		// Service restarted successfully - show success toast and refresh services
+		m.loading = false
+		m.pendingRestartApp = ""
+		m.pendingRestartService = ""
+		m.toast = NewSuccessToast("Service '" + msg.serviceName + "' restart initiated")
+		// Refresh the app detail view if we're there
+		if m.viewState == ViewAppDetail {
+			m.appDetail.loading = true
+			m.appDetail.err = nil
+			return m, tea.Batch(m.toast.Init(), m.appDetail.spinner.Tick, m.appDetail.loadServices())
+		}
+		return m, m.toast.Init()
+
+	case serviceRestartErrorMsg:
+		// Service restart failed - show error toast
+		m.loading = false
+		m.pendingRestartApp = ""
+		m.pendingRestartService = ""
+		errMsg := "Failed to restart service"
+		if msg.err != nil {
+			errMsg = msg.err.Error()
+		}
+		m.toast = NewErrorToast(errMsg)
+		return m, m.toast.Init()
+
 	case ToastDismissedMsg:
 		// Toast already handled above
 		return m, tea.Batch(cmds...)
@@ -567,7 +735,7 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 		}
 		return m, tea.Batch(cmds...)
 
-	case OverlayDeleteApp, OverlayRestartConfirm, OverlayDeleteSecret:
+	case OverlayDeleteApp, OverlayDeleteSecret:
 		// Dialog overlays
 		newDialog, cmd := m.dialog.Update(msg)
 		m.dialog = newDialog
@@ -584,6 +752,27 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 		} else if m.dialog.IsCancelled() {
 			m.overlay = OverlayNone
 			m.pendingDeleteApp = ""
+		}
+		if cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
+
+	case OverlayRestartConfirm:
+		// Restart service confirmation dialog
+		newDialog, cmd := m.dialog.Update(msg)
+		m.dialog = newDialog
+		if m.dialog.IsConfirmed() {
+			// Trigger restart API call
+			if m.pendingRestartApp != "" && m.pendingRestartService != "" {
+				m.loading = true
+				cmds = append(cmds, m.restartService(m.pendingRestartApp, m.pendingRestartService))
+			}
+			m.overlay = OverlayNone
+		} else if m.dialog.IsCancelled() {
+			m.overlay = OverlayNone
+			m.pendingRestartApp = ""
+			m.pendingRestartService = ""
 		}
 		if cmd != nil {
 			cmds = append(cmds, cmd)
@@ -612,11 +801,24 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 		return m, tea.Batch(cmds...)
 
 	case OverlayScale:
-		// Select overlay for scaling
-		newSelect, cmd := m.selectList.Update(msg)
-		m.selectList = newSelect
-		if m.selectList.IsSelected() || m.selectList.IsCancelled() {
+		// Scale service form overlay
+		newForm, cmd := m.form.Update(msg)
+		m.form = newForm
+		if m.form.IsSubmitted() {
+			// Parse replica count and trigger scale API call
+			values := m.form.Values()
+			var replicas int
+			fmt.Sscanf(values["Replicas"], "%d", &replicas)
+			if m.pendingScaleApp != "" && m.pendingScaleService != "" {
+				m.loading = true
+				cmds = append(cmds, m.scaleService(m.pendingScaleApp, m.pendingScaleService, replicas))
+			}
 			m.overlay = OverlayNone
+		} else if m.form.IsCancelled() {
+			m.overlay = OverlayNone
+			m.pendingScaleApp = ""
+			m.pendingScaleService = ""
+			m.pendingScaleReplicas = 0
 		}
 		if cmd != nil {
 			cmds = append(cmds, cmd)
@@ -1024,4 +1226,64 @@ func (m Model) GetPendingRollbackVersion() string {
 // SetPendingRollbackVersion sets the pending rollback version (for testing).
 func (m *Model) SetPendingRollbackVersion(version string) {
 	m.pendingRollbackVersion = version
+}
+
+// GetPendingScaleApp returns the pending scale app name (for testing).
+func (m Model) GetPendingScaleApp() string {
+	return m.pendingScaleApp
+}
+
+// SetPendingScaleApp sets the pending scale app name (for testing).
+func (m *Model) SetPendingScaleApp(appName string) {
+	m.pendingScaleApp = appName
+}
+
+// GetPendingScaleService returns the pending scale service name (for testing).
+func (m Model) GetPendingScaleService() string {
+	return m.pendingScaleService
+}
+
+// SetPendingScaleService sets the pending scale service name (for testing).
+func (m *Model) SetPendingScaleService(serviceName string) {
+	m.pendingScaleService = serviceName
+}
+
+// GetPendingScaleReplicas returns the pending scale replicas (for testing).
+func (m Model) GetPendingScaleReplicas() int {
+	return m.pendingScaleReplicas
+}
+
+// SetPendingScaleReplicas sets the pending scale replicas (for testing).
+func (m *Model) SetPendingScaleReplicas(replicas int) {
+	m.pendingScaleReplicas = replicas
+}
+
+// GetPendingRestartApp returns the pending restart app name (for testing).
+func (m Model) GetPendingRestartApp() string {
+	return m.pendingRestartApp
+}
+
+// SetPendingRestartApp sets the pending restart app name (for testing).
+func (m *Model) SetPendingRestartApp(appName string) {
+	m.pendingRestartApp = appName
+}
+
+// GetPendingRestartService returns the pending restart service name (for testing).
+func (m Model) GetPendingRestartService() string {
+	return m.pendingRestartService
+}
+
+// SetPendingRestartService sets the pending restart service name (for testing).
+func (m *Model) SetPendingRestartService(serviceName string) {
+	m.pendingRestartService = serviceName
+}
+
+// GetAppDetail returns the app detail model (for testing).
+func (m Model) GetAppDetail() AppDetailModel {
+	return m.appDetail
+}
+
+// SetAppDetail sets the app detail model (for testing).
+func (m *Model) SetAppDetail(appDetail AppDetailModel) {
+	m.appDetail = appDetail
 }
