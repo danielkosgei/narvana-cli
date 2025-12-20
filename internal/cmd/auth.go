@@ -166,7 +166,7 @@ func pollForToken(ctx context.Context, apiURL, deviceCode string, interval int) 
 				return "", fmt.Errorf("code expired")
 			default:
 				if result.Error != "" {
-					return "", fmt.Errorf(result.Error)
+					return "", fmt.Errorf("%s", result.Error)
 				}
 			}
 		}
