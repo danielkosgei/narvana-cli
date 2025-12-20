@@ -1,0 +1,296 @@
+// Package tui provides the interactive terminal user interface.
+package tui
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
+
+// FormField represents a single input field in a form.
+type FormField struct {
+	Label       string
+	Placeholder string
+	Value       string
+	Validator   func(string) error
+	Required    bool
+	input       textinput.Model
+}
+
+// FormModel represents a form with multiple input fields.
+type FormModel struct {
+	Title     string
+	Fields    []FormField
+	focused   int
+	err       error
+	submitted bool
+	cancelled bool
+
+	// Styles
+	titleStyle       lipgloss.Style
+	labelStyle       lipgloss.Style
+	inputStyle       lipgloss.Style
+	focusedStyle     lipgloss.Style
+	errorStyle       lipgloss.Style
+	helpStyle        lipgloss.Style
+	containerStyle   lipgloss.Style
+}
+
+// FormSubmittedMsg is sent when the form is submitted.
+type FormSubmittedMsg struct {
+	Values map[string]string
+}
+
+// FormCancelledMsg is sent when the form is cancelled.
+type FormCancelledMsg struct{}
+
+// NewFormModel creates a new form model with the given title and fields.
+func NewFormModel(title string, fields []FormField) FormModel {
+	// Initialize text inputs for each field
+	for i := range fields {
+		ti := textinput.New()
+		ti.Placeholder = fields[i].Placeholder
+		ti.SetValue(fields[i].Value)
+		if i == 0 {
+			ti.Focus()
+		}
+		fields[i].input = ti
+	}
+
+	return FormModel{
+		Title:     title,
+		Fields:    fields,
+		focused:   0,
+		submitted: false,
+		cancelled: false,
+
+		titleStyle: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("205")).
+			MarginBottom(1),
+		labelStyle: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("252")).
+			Width(15),
+		inputStyle: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("252")),
+		focusedStyle: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("205")).
+			Bold(true),
+		errorStyle: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("196")).
+			Bold(true),
+		helpStyle: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("241")).
+			MarginTop(1),
+		containerStyle: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color("205")).
+			Padding(1, 2),
+	}
+}
+
+
+// Init initializes the form model.
+func (m FormModel) Init() tea.Cmd {
+	return textinput.Blink
+}
+
+// Update handles messages for the form model.
+func (m FormModel) Update(msg tea.Msg) (FormModel, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		switch msg.String() {
+		case "tab", "down":
+			// Move to next field
+			m.Fields[m.focused].input.Blur()
+			m.focused = (m.focused + 1) % len(m.Fields)
+			m.Fields[m.focused].input.Focus()
+			return m, nil
+
+		case "shift+tab", "up":
+			// Move to previous field
+			m.Fields[m.focused].input.Blur()
+			m.focused = (m.focused - 1 + len(m.Fields)) % len(m.Fields)
+			m.Fields[m.focused].input.Focus()
+			return m, nil
+
+		case "enter":
+			// Validate and submit
+			if err := m.Validate(); err != nil {
+				m.err = err
+				return m, nil
+			}
+			m.submitted = true
+			return m, func() tea.Msg {
+				return FormSubmittedMsg{Values: m.Values()}
+			}
+
+		case "esc":
+			// Cancel the form
+			m.cancelled = true
+			return m, func() tea.Msg {
+				return FormCancelledMsg{}
+			}
+		}
+	}
+
+	// Update the focused input
+	var cmd tea.Cmd
+	m.Fields[m.focused].input, cmd = m.Fields[m.focused].input.Update(msg)
+	// Clear error when user types
+	m.err = nil
+	return m, cmd
+}
+
+// View renders the form.
+func (m FormModel) View() string {
+	var b strings.Builder
+
+	// Title
+	b.WriteString(m.titleStyle.Render(m.Title))
+	b.WriteString("\n\n")
+
+	// Fields
+	for i, field := range m.Fields {
+		label := field.Label
+		if field.Required {
+			label += " *"
+		}
+
+		if i == m.focused {
+			b.WriteString(m.focusedStyle.Render(m.labelStyle.Render(label)))
+		} else {
+			b.WriteString(m.labelStyle.Render(label))
+		}
+		b.WriteString(": ")
+		b.WriteString(field.input.View())
+		b.WriteString("\n")
+	}
+
+	// Error message
+	if m.err != nil {
+		b.WriteString("\n")
+		b.WriteString(m.errorStyle.Render("Error: " + m.err.Error()))
+	}
+
+	// Help
+	b.WriteString("\n")
+	b.WriteString(m.helpStyle.Render("tab/↓ next • shift+tab/↑ prev • enter submit • esc cancel"))
+
+	return m.containerStyle.Render(b.String())
+}
+
+// Values returns the current values of all fields as a map.
+func (m FormModel) Values() map[string]string {
+	values := make(map[string]string)
+	for _, field := range m.Fields {
+		values[field.Label] = field.input.Value()
+	}
+	return values
+}
+
+// Validate validates all fields and returns the first error encountered.
+func (m FormModel) Validate() error {
+	for _, field := range m.Fields {
+		value := field.input.Value()
+
+		// Check required fields
+		if field.Required && strings.TrimSpace(value) == "" {
+			return &FormValidationError{
+				Field:   field.Label,
+				Message: "is required",
+			}
+		}
+
+		// Run custom validator if present
+		if field.Validator != nil && value != "" {
+			if err := field.Validator(value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// IsSubmitted returns true if the form was submitted.
+func (m FormModel) IsSubmitted() bool {
+	return m.submitted
+}
+
+// IsCancelled returns true if the form was cancelled.
+func (m FormModel) IsCancelled() bool {
+	return m.cancelled
+}
+
+// GetFocused returns the index of the currently focused field.
+func (m FormModel) GetFocused() int {
+	return m.focused
+}
+
+// SetFocused sets the focused field index.
+func (m *FormModel) SetFocused(idx int) {
+	if idx >= 0 && idx < len(m.Fields) {
+		m.Fields[m.focused].input.Blur()
+		m.focused = idx
+		m.Fields[m.focused].input.Focus()
+	}
+}
+
+// FormValidationError represents a validation error for a form field.
+type FormValidationError struct {
+	Field   string
+	Message string
+}
+
+func (e *FormValidationError) Error() string {
+	return e.Field + " " + e.Message
+}
+
+// ValidateAppName validates an application name.
+// App names must be lowercase alphanumeric with hyphens, starting with a letter.
+func ValidateAppName(name string) error {
+	if len(name) < 2 || len(name) > 63 {
+		return &FormValidationError{
+			Field:   "Name",
+			Message: "must be between 2 and 63 characters",
+		}
+	}
+
+	pattern := regexp.MustCompile(`^[a-z][a-z0-9-]*[a-z0-9]$`)
+	if !pattern.MatchString(name) {
+		return &FormValidationError{
+			Field:   "Name",
+			Message: "must be lowercase alphanumeric with hyphens, starting with a letter",
+		}
+	}
+
+	// Check for consecutive hyphens
+	if strings.Contains(name, "--") {
+		return &FormValidationError{
+			Field:   "Name",
+			Message: "cannot contain consecutive hyphens",
+		}
+	}
+
+	return nil
+}
+
+// ValidateGitURL validates a git repository URL.
+func ValidateGitURL(url string) error {
+	if url == "" {
+		return nil // Optional field
+	}
+
+	// Basic URL validation
+	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "git@") {
+		return &FormValidationError{
+			Field:   "Git Repo",
+			Message: "must be a valid git URL (https:// or git@)",
+		}
+	}
+
+	return nil
+}
