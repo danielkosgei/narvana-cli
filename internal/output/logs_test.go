@@ -10,14 +10,9 @@ import (
 	"pgregory.net/rapid"
 )
 
-// genLogLevelForTest generates a random log level
-func genLogLevelForTest(t *rapid.T) api.LogLevel {
-	levels := []api.LogLevel{
-		api.LogLevelInfo,
-		api.LogLevelWarn,
-		api.LogLevelError,
-		api.LogLevelDebug,
-	}
+// genLogLevelForTest generates a random log level string
+func genLogLevelForTest(t *rapid.T) string {
+	levels := []string{"info", "warn", "error", "debug"}
 	return levels[rapid.IntRange(0, len(levels)-1).Draw(t, "log_level_idx")]
 }
 
@@ -52,7 +47,7 @@ func TestLogLevelColorCoding(t *testing.T) {
 
 		// Verify the output contains the expected ANSI color codes based on level
 		switch entry.Level {
-		case api.LogLevelError:
+		case "error":
 			// Error logs should have red color code
 			if !strings.Contains(output, colorRed) {
 				rt.Errorf("error log missing red color code: %s", output)
@@ -60,7 +55,7 @@ func TestLogLevelColorCoding(t *testing.T) {
 			if !strings.Contains(output, colorReset) {
 				rt.Errorf("error log missing color reset code: %s", output)
 			}
-		case api.LogLevelWarn:
+		case "warn":
 			// Warn logs should have yellow color code
 			if !strings.Contains(output, colorYellow) {
 				rt.Errorf("warn log missing yellow color code: %s", output)
@@ -68,7 +63,7 @@ func TestLogLevelColorCoding(t *testing.T) {
 			if !strings.Contains(output, colorReset) {
 				rt.Errorf("warn log missing color reset code: %s", output)
 			}
-		case api.LogLevelDebug:
+		case "debug":
 			// Debug logs should have gray color code
 			if !strings.Contains(output, colorGray) {
 				rt.Errorf("debug log missing gray color code: %s", output)
@@ -76,7 +71,7 @@ func TestLogLevelColorCoding(t *testing.T) {
 			if !strings.Contains(output, colorReset) {
 				rt.Errorf("debug log missing color reset code: %s", output)
 			}
-		case api.LogLevelInfo:
+		case "info":
 			// Info logs should NOT have color codes (default)
 			if strings.Contains(output, colorRed) || strings.Contains(output, colorYellow) || strings.Contains(output, colorGray) {
 				rt.Errorf("info log should not have color codes: %s", output)
@@ -87,7 +82,7 @@ func TestLogLevelColorCoding(t *testing.T) {
 		if !strings.Contains(output, entry.Service) {
 			rt.Errorf("output missing service name: %s", entry.Service)
 		}
-		if !strings.Contains(output, string(entry.Level)) {
+		if !strings.Contains(output, entry.Level) {
 			rt.Errorf("output missing log level: %s", entry.Level)
 		}
 		if !strings.Contains(output, entry.Message) {
