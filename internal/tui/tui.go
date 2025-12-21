@@ -33,12 +33,16 @@ type Model struct {
 	toast      ToastModel
 	selectList SelectModel
 	helpBar    HelpBarModel
+	loadingModel LoadingModel
 
 	// View history for back navigation
 	viewHistory []ViewState
 
 	// Loading state
 	loading bool
+
+	// Loading message for the loading overlay
+	loadingMessage string
 
 	// Pending delete app name (for delete confirmation)
 	pendingDeleteApp string
@@ -87,6 +91,8 @@ func NewModel(client api.Client) Model {
 		helpBar:         NewHelpBarModel(DashboardHelpItems()),
 		viewHistory:     []ViewState{},
 		loading:         false,
+		loadingMessage:  "",
+		loadingModel:    NewLoadingModel("Loading..."),
 		overlayStyle: lipgloss.NewStyle().
 			Padding(1, 2).
 			Align(lipgloss.Center),
@@ -386,6 +392,46 @@ func (m Model) deleteSecret(appName, key string) tea.Cmd {
 	}
 }
 
+// isAuthError checks if an error is an authentication error.
+func isAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if cliErr, ok := err.(*api.CLIError); ok {
+		return cliErr.Code == api.ErrAuthentication
+	}
+	return false
+}
+
+// formatErrorMessage formats an error message, adding auth hint if needed.
+func formatErrorMessage(baseMsg string, err error) string {
+	if err == nil {
+		return baseMsg
+	}
+	if isAuthError(err) {
+		return "Authentication failed. Please run 'narvana login' to authenticate."
+	}
+	return err.Error()
+}
+
+// showLoadingOverlay shows the loading overlay with a message.
+func (m *Model) showLoadingOverlay(message string) tea.Cmd {
+	m.overlay = OverlayLoading
+	m.loading = true
+	m.loadingMessage = message
+	m.loadingModel = NewLoadingModel(message)
+	return m.loadingModel.Init()
+}
+
+// hideLoadingOverlay hides the loading overlay.
+func (m *Model) hideLoadingOverlay() {
+	if m.overlay == OverlayLoading {
+		m.overlay = OverlayNone
+	}
+	m.loading = false
+	m.loadingMessage = ""
+}
+
 // Update handles messages for the main TUI model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
@@ -523,10 +569,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case appCreateErrorMsg:
 		// App creation failed - show error toast
-		errMsg := "Failed to create application"
-		if msg.err != nil {
-			errMsg = msg.err.Error()
-		}
+		m.hideLoadingOverlay()
+		errMsg := formatErrorMessage("Failed to create application", msg.err)
 		m.toast = NewErrorToast(errMsg)
 		return m, m.toast.Init()
 
@@ -540,17 +584,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case appDeleteErrorMsg:
 		// App deletion failed - show error toast
+		m.hideLoadingOverlay()
 		m.pendingDeleteApp = ""
-		errMsg := "Failed to delete application"
-		if msg.err != nil {
-			errMsg = msg.err.Error()
-		}
+		errMsg := formatErrorMessage("Failed to delete application", msg.err)
 		m.toast = NewErrorToast(errMsg)
 		return m, m.toast.Init()
 
 	case deployStartedMsg:
 		// Deployment started - show info toast and store deployment
-		m.loading = false
+		m.hideLoadingOverlay()
 		m.pendingDeployApp = ""
 		m.currentDeployment = msg.deployment
 		m.toast = NewInfoToast("Deployment started for '" + msg.appName + "'")
@@ -561,12 +603,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case deployErrorMsg:
 		// Deployment failed - show error toast
-		m.loading = false
+		m.hideLoadingOverlay()
 		m.pendingDeployApp = ""
-		errMsg := "Failed to deploy application"
-		if msg.err != nil {
-			errMsg = msg.err.Error()
-		}
+		errMsg := formatErrorMessage("Failed to deploy application", msg.err)
 		m.toast = NewErrorToast(errMsg)
 		return m, m.toast.Init()
 
@@ -606,7 +645,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case rollbackStartedMsg:
 		// Rollback started - show info toast
-		m.loading = false
+		m.hideLoadingOverlay()
 		m.pendingRollbackApp = ""
 		m.pendingRollbackVersion = ""
 		m.toast = NewInfoToast("Rollback started for '" + msg.appName + "'")
@@ -623,13 +662,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case rollbackErrorMsg:
 		// Rollback failed - show error toast
-		m.loading = false
+		m.hideLoadingOverlay()
 		m.pendingRollbackApp = ""
 		m.pendingRollbackVersion = ""
-		errMsg := "Failed to rollback application"
-		if msg.err != nil {
-			errMsg = msg.err.Error()
-		}
+		errMsg := formatErrorMessage("Failed to rollback application", msg.err)
 		m.toast = NewErrorToast(errMsg)
 		return m, m.toast.Init()
 
@@ -655,7 +691,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case serviceScaledMsg:
 		// Service scaled successfully - show success toast and refresh services
-		m.loading = false
+		m.hideLoadingOverlay()
 		m.pendingScaleApp = ""
 		m.pendingScaleService = ""
 		m.pendingScaleReplicas = 0
@@ -670,20 +706,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case serviceScaleErrorMsg:
 		// Service scaling failed - show error toast
-		m.loading = false
+		m.hideLoadingOverlay()
 		m.pendingScaleApp = ""
 		m.pendingScaleService = ""
 		m.pendingScaleReplicas = 0
-		errMsg := "Failed to scale service"
-		if msg.err != nil {
-			errMsg = msg.err.Error()
-		}
+		errMsg := formatErrorMessage("Failed to scale service", msg.err)
 		m.toast = NewErrorToast(errMsg)
 		return m, m.toast.Init()
 
 	case serviceRestartedMsg:
 		// Service restarted successfully - show success toast and refresh services
-		m.loading = false
+		m.hideLoadingOverlay()
 		m.pendingRestartApp = ""
 		m.pendingRestartService = ""
 		m.toast = NewSuccessToast("Service '" + msg.serviceName + "' restart initiated")
@@ -697,13 +730,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case serviceRestartErrorMsg:
 		// Service restart failed - show error toast
-		m.loading = false
+		m.hideLoadingOverlay()
 		m.pendingRestartApp = ""
 		m.pendingRestartService = ""
-		errMsg := "Failed to restart service"
-		if msg.err != nil {
-			errMsg = msg.err.Error()
-		}
+		errMsg := formatErrorMessage("Failed to restart service", msg.err)
 		m.toast = NewErrorToast(errMsg)
 		return m, m.toast.Init()
 
@@ -727,7 +757,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case secretCreatedMsg:
 		// Secret created successfully - show success toast and refresh secrets
-		m.loading = false
+		m.hideLoadingOverlay()
 		m.pendingSecretApp = ""
 		m.toast = NewSuccessToast("Secret '" + msg.secret.Key + "' created successfully")
 		// Refresh the secrets view if we're there
@@ -739,18 +769,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case secretCreateErrorMsg:
 		// Secret creation failed - show error toast
-		m.loading = false
+		m.hideLoadingOverlay()
 		m.pendingSecretApp = ""
-		errMsg := "Failed to create secret"
-		if msg.err != nil {
-			errMsg = msg.err.Error()
-		}
+		errMsg := formatErrorMessage("Failed to create secret", msg.err)
 		m.toast = NewErrorToast(errMsg)
 		return m, m.toast.Init()
 
 	case secretDeletedMsg:
 		// Secret deleted successfully - show success toast and refresh secrets
-		m.loading = false
+		m.hideLoadingOverlay()
 		m.pendingSecretApp = ""
 		m.pendingSecretKey = ""
 		m.toast = NewSuccessToast("Secret '" + msg.secretKey + "' deleted successfully")
@@ -763,13 +790,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case secretDeleteErrorMsg:
 		// Secret deletion failed - show error toast
-		m.loading = false
+		m.hideLoadingOverlay()
 		m.pendingSecretApp = ""
 		m.pendingSecretKey = ""
-		errMsg := "Failed to delete secret"
-		if msg.err != nil {
-			errMsg = msg.err.Error()
-		}
+		errMsg := formatErrorMessage("Failed to delete secret", msg.err)
 		m.toast = NewErrorToast(errMsg)
 		return m, m.toast.Init()
 
@@ -820,6 +844,10 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "esc":
+			// Don't allow escape during loading
+			if m.overlay == OverlayLoading {
+				return m, nil
+			}
 			// Close overlay on escape
 			m.overlay = OverlayNone
 			return m, nil
@@ -834,6 +862,15 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 
 	// Forward to the appropriate overlay component
 	switch m.overlay {
+	case OverlayLoading:
+		// Loading overlay - update spinner and don't allow any other input
+		newLoading, cmd := m.loadingModel.Update(msg)
+		m.loadingModel = newLoading
+		if cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
+
 	case OverlayHelp:
 		// Help overlay only responds to escape and ?
 		if keyMsg, ok := msg.(tea.KeyMsg); ok {
@@ -854,7 +891,10 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 			case OverlayCreateApp:
 				// Create app via API
 				values := m.form.Values()
-				cmds = append(cmds, m.createApp(values["Name"], values["Git Repo"]))
+				m.overlay = OverlayLoading
+				m.loading = true
+				m.loadingModel = NewLoadingModel("Creating application...")
+				cmds = append(cmds, m.loadingModel.Init(), m.createApp(values["Name"], values["Git Repo"]))
 			case OverlayDeploy:
 				// Deploy app via API
 				values := m.form.Values()
@@ -862,15 +902,18 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 				if values["Build Type"] == "pure-nix" {
 					buildType = api.BuildTypePureNix
 				}
+				m.overlay = OverlayLoading
 				m.loading = true
-				cmds = append(cmds, m.deployApp(m.pendingDeployApp, buildType))
+				m.loadingModel = NewLoadingModel("Deploying application...")
+				cmds = append(cmds, m.loadingModel.Init(), m.deployApp(m.pendingDeployApp, buildType))
 			case OverlayAddSecret:
 				// Create secret via API
 				values := m.form.Values()
+				m.overlay = OverlayLoading
 				m.loading = true
-				cmds = append(cmds, m.createSecret(m.pendingSecretApp, values["Key"], values["Value"]))
+				m.loadingModel = NewLoadingModel("Creating secret...")
+				cmds = append(cmds, m.loadingModel.Init(), m.createSecret(m.pendingSecretApp, values["Key"], values["Value"]))
 			}
-			m.overlay = OverlayNone
 		} else if m.form.IsCancelled() {
 			m.overlay = OverlayNone
 			m.pendingDeployApp = ""
@@ -891,16 +934,20 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 			case OverlayDeleteApp:
 				// Trigger delete API call
 				if m.pendingDeleteApp != "" {
-					cmds = append(cmds, m.deleteApp(m.pendingDeleteApp))
+					m.overlay = OverlayLoading
+					m.loading = true
+					m.loadingModel = NewLoadingModel("Deleting application...")
+					cmds = append(cmds, m.loadingModel.Init(), m.deleteApp(m.pendingDeleteApp))
 				}
 			case OverlayDeleteSecret:
 				// Trigger delete secret API call
 				if m.pendingSecretApp != "" && m.pendingSecretKey != "" {
+					m.overlay = OverlayLoading
 					m.loading = true
-					cmds = append(cmds, m.deleteSecret(m.pendingSecretApp, m.pendingSecretKey))
+					m.loadingModel = NewLoadingModel("Deleting secret...")
+					cmds = append(cmds, m.loadingModel.Init(), m.deleteSecret(m.pendingSecretApp, m.pendingSecretKey))
 				}
 			}
-			m.overlay = OverlayNone
 		} else if m.dialog.IsCancelled() {
 			m.overlay = OverlayNone
 			m.pendingDeleteApp = ""
@@ -919,10 +966,11 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 		if m.dialog.IsConfirmed() {
 			// Trigger restart API call
 			if m.pendingRestartApp != "" && m.pendingRestartService != "" {
+				m.overlay = OverlayLoading
 				m.loading = true
-				cmds = append(cmds, m.restartService(m.pendingRestartApp, m.pendingRestartService))
+				m.loadingModel = NewLoadingModel("Restarting service...")
+				cmds = append(cmds, m.loadingModel.Init(), m.restartService(m.pendingRestartApp, m.pendingRestartService))
 			}
-			m.overlay = OverlayNone
 		} else if m.dialog.IsCancelled() {
 			m.overlay = OverlayNone
 			m.pendingRestartApp = ""
@@ -940,10 +988,11 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 		if m.dialog.IsConfirmed() {
 			// Trigger rollback API call
 			if m.pendingRollbackApp != "" && m.pendingRollbackVersion != "" {
+				m.overlay = OverlayLoading
 				m.loading = true
-				cmds = append(cmds, m.rollbackApp(m.pendingRollbackApp, m.pendingRollbackVersion))
+				m.loadingModel = NewLoadingModel("Rolling back deployment...")
+				cmds = append(cmds, m.loadingModel.Init(), m.rollbackApp(m.pendingRollbackApp, m.pendingRollbackVersion))
 			}
-			m.overlay = OverlayNone
 		} else if m.dialog.IsCancelled() {
 			m.overlay = OverlayNone
 			m.pendingRollbackApp = ""
@@ -964,10 +1013,11 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 			var replicas int
 			fmt.Sscanf(values["Replicas"], "%d", &replicas)
 			if m.pendingScaleApp != "" && m.pendingScaleService != "" {
+				m.overlay = OverlayLoading
 				m.loading = true
-				cmds = append(cmds, m.scaleService(m.pendingScaleApp, m.pendingScaleService, replicas))
+				m.loadingModel = NewLoadingModel("Scaling service...")
+				cmds = append(cmds, m.loadingModel.Init(), m.scaleService(m.pendingScaleApp, m.pendingScaleService, replicas))
 			}
-			m.overlay = OverlayNone
 		} else if m.form.IsCancelled() {
 			m.overlay = OverlayNone
 			m.pendingScaleApp = ""
@@ -1112,6 +1162,8 @@ func (m Model) renderOverlay() string {
 		return m.dialog.View()
 	case OverlayScale:
 		return m.selectList.View()
+	case OverlayLoading:
+		return m.loadingModel.View()
 	default:
 		return ""
 	}
@@ -1442,4 +1494,34 @@ func (m Model) GetAppDetail() AppDetailModel {
 // SetAppDetail sets the app detail model (for testing).
 func (m *Model) SetAppDetail(appDetail AppDetailModel) {
 	m.appDetail = appDetail
+}
+
+// GetLoadingModel returns the loading model (for testing).
+func (m Model) GetLoadingModel() LoadingModel {
+	return m.loadingModel
+}
+
+// SetLoadingModel sets the loading model (for testing).
+func (m *Model) SetLoadingModel(loadingModel LoadingModel) {
+	m.loadingModel = loadingModel
+}
+
+// GetLoadingMessage returns the loading message (for testing).
+func (m Model) GetLoadingMessage() string {
+	return m.loadingMessage
+}
+
+// SetLoadingMessage sets the loading message (for testing).
+func (m *Model) SetLoadingMessage(message string) {
+	m.loadingMessage = message
+}
+
+// IsAuthError is a helper function to check if an error is an authentication error (exported for testing).
+func IsAuthError(err error) bool {
+	return isAuthError(err)
+}
+
+// FormatErrorMessage is a helper function to format error messages (exported for testing).
+func FormatErrorMessage(baseMsg string, err error) string {
+	return formatErrorMessage(baseMsg, err)
 }
