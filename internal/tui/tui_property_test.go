@@ -69,17 +69,13 @@ func TestCreateFormKeyboardTrigger(t *testing.T) {
 			t.Fatalf("form title should be 'Create Application', got %q", form.Title)
 		}
 
-		// Verify form has Name and Git Repo fields
-		if len(form.Fields) != 2 {
-			t.Fatalf("form should have 2 fields, got %d", len(form.Fields))
+		// Verify form has only Name field (Git Repo removed - services are added separately)
+		if len(form.Fields) != 1 {
+			t.Fatalf("form should have 1 field, got %d", len(form.Fields))
 		}
 
 		if form.Fields[0].Label != "Name" {
 			t.Fatalf("first field should be 'Name', got %q", form.Fields[0].Label)
-		}
-
-		if form.Fields[1].Label != "Git Repo" {
-			t.Fatalf("second field should be 'Git Repo', got %q", form.Fields[1].Label)
 		}
 	})
 }
