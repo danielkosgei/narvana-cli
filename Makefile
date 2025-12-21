@@ -1,4 +1,4 @@
-.PHONY: build test lint clean install fmt vet
+.PHONY: build test lint clean install fmt vet dev help
 
 # Binary name
 BINARY_NAME=narvana
@@ -8,7 +8,6 @@ BUILD_DIR=bin
 GOCMD=go
 GOBUILD=$(GOCMD) build
 GOTEST=$(GOCMD) test
-GOGET=$(GOCMD) get
 GOMOD=$(GOCMD) mod
 GOFMT=$(GOCMD) fmt
 GOVET=$(GOCMD) vet
@@ -27,6 +26,9 @@ build:
 # Run tests
 test:
 	$(GOTEST) -v -race ./...
+
+test-property:
+	$(GOTEST) -v -run Property ./...
 
 # Run tests with coverage
 test-coverage:
@@ -52,7 +54,10 @@ clean:
 
 # Install the binary
 install: build
-	cp $(BUILD_DIR)/$(BINARY_NAME) $(GOPATH)/bin/
+	@mkdir -p ~/.local/bin
+	cp $(BUILD_DIR)/$(BINARY_NAME) ~/.local/bin/
+	@echo "Installed to ~/.local/bin/$(BINARY_NAME)"
+	@echo "Make sure ~/.local/bin is in your PATH"
 
 # Download dependencies
 deps:
@@ -61,3 +66,27 @@ deps:
 # Tidy dependencies
 tidy:
 	$(GOMOD) tidy
+
+# Development - run TUI dashboard
+dev: build
+	@echo "Starting Narvana CLI..."
+	@export NARVANA_API_URL="$${NARVANA_API_URL:-http://localhost:8080}"; \
+	./$(BUILD_DIR)/$(BINARY_NAME) apps
+
+# Help
+help:
+	@echo "Narvana CLI"
+	@echo ""
+	@echo "Build & Install:"
+	@echo "  make build       - Build the CLI binary"
+	@echo "  make install     - Install to ~/.local/bin"
+	@echo ""
+	@echo "Development:"
+	@echo "  make dev         - Build and run TUI dashboard"
+	@echo ""
+	@echo "Environment variables:"
+	@echo "  NARVANA_API_URL  - API server URL (default: http://localhost:8080)"
+	@echo ""
+	@echo "Test:"
+	@echo "  make test        - Run all tests"
+	@echo "  make lint        - Run linter"
