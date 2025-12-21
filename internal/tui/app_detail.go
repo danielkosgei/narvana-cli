@@ -63,6 +63,17 @@ type openRestartServiceDialogMsg struct {
 	serviceName string
 }
 
+// openAddServiceFormMsg signals to open the add service form.
+type openAddServiceFormMsg struct {
+	appName string
+}
+
+// openDeployServiceDialogMsg signals to open the deploy service dialog.
+type openDeployServiceDialogMsg struct {
+	appName     string
+	serviceName string
+}
+
 // NewAppDetail creates a new app detail model.
 func NewAppDetail(app *api.App, client api.Client) AppDetailModel {
 	s := spinner.New()
@@ -196,6 +207,28 @@ func (m AppDetailModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case "a":
+		// Add service - open add service form
+		if m.app != nil {
+			return m, func() tea.Msg {
+				return openAddServiceFormMsg{appName: m.app.Name}
+			}
+		}
+		return m, nil
+
+	case "d":
+		// Deploy service - open deploy service dialog
+		if len(m.services) > 0 && m.cursor < len(m.services) && m.app != nil {
+			svc := m.services[m.cursor]
+			return m, func() tea.Msg {
+				return openDeployServiceDialogMsg{
+					appName:     m.app.Name,
+					serviceName: svc.Name,
+				}
+			}
+		}
+		return m, nil
+
 	case "r":
 		// Open rollback view
 		if m.app != nil {
@@ -313,12 +346,12 @@ func (m AppDetailModel) View() string {
 	// Empty services state
 	if len(m.services) == 0 {
 		b.WriteString("No services found.\n\n")
-		b.WriteString(m.helpStyle.Render("Press 'r' to refresh, 'esc' to go back"))
+		b.WriteString(m.helpStyle.Render("Press 'a' to add service, 'r' to refresh, 'esc' to go back"))
 		return b.String()
 	}
 
-	// Services header
-	header := fmt.Sprintf("%-20s %-12s %-10s %-15s", "NAME", "STATUS", "REPLICAS", "TIER")
+	// Services header - updated to show source type
+	header := fmt.Sprintf("%-18s %-10s %-8s %-8s %-30s", "NAME", "STATUS", "REPLICAS", "SOURCE", "CONFIGURATION")
 	b.WriteString(m.headerStyle.Render(header))
 	b.WriteString("\n")
 
@@ -333,8 +366,8 @@ func (m AppDetailModel) View() string {
 		b.WriteString("\n")
 	}
 
-	// Help
-	b.WriteString(m.helpStyle.Render("↑/k up • ↓/j down • x restart • r refresh • esc back • q quit"))
+	// Help - updated with new actions
+	b.WriteString(m.helpStyle.Render("↑/k up • ↓/j down • a add • d deploy • x restart • r refresh • esc back • q quit"))
 
 	return b.String()
 }
@@ -375,13 +408,57 @@ func (m AppDetailModel) renderAppInfo() string {
 func (m AppDetailModel) renderServiceRow(svc api.Service) string {
 	statusStr := m.formatServiceStatus(svc.Status)
 	replicas := fmt.Sprintf("%d/%d", svc.ReadyReplicas, svc.Replicas)
+	sourceType := m.formatSourceType(svc.SourceType)
+	sourceConfig := m.formatSourceConfig(svc)
 
-	return fmt.Sprintf("%-20s %-12s %-10s %-15s",
-		truncateString(svc.Name, 20),
+	return fmt.Sprintf("%-18s %-10s %-8s %-8s %-30s",
+		truncateString(svc.Name, 18),
 		statusStr,
 		replicas,
-		svc.ResourceTier,
+		sourceType,
+		truncateString(sourceConfig, 30),
 	)
+}
+
+// formatSourceType returns a formatted source type string.
+func (m AppDetailModel) formatSourceType(sourceType api.SourceType) string {
+	switch sourceType {
+	case api.SourceTypeGit:
+		return "git"
+	case api.SourceTypeFlake:
+		return "flake"
+	case api.SourceTypeImage:
+		return "image"
+	default:
+		return "-"
+	}
+}
+
+// formatSourceConfig returns a formatted source configuration string.
+func (m AppDetailModel) formatSourceConfig(svc api.Service) string {
+	switch svc.SourceType {
+	case api.SourceTypeGit:
+		if svc.GitRepo != "" {
+			config := svc.GitRepo
+			if svc.GitRef != "" && svc.GitRef != "main" {
+				config += "@" + svc.GitRef
+			}
+			return config
+		}
+		return "-"
+	case api.SourceTypeFlake:
+		if svc.FlakeURI != "" {
+			return svc.FlakeURI
+		}
+		return "-"
+	case api.SourceTypeImage:
+		if svc.Image != "" {
+			return svc.Image
+		}
+		return "-"
+	default:
+		return "-"
+	}
 }
 
 // formatAppStatus returns a styled app status string.
