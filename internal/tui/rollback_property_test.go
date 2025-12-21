@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -34,8 +35,8 @@ func TestRollbackListShowsRequiredFields(t *testing.T) {
 
 		for i := 0; i < numDeployments; i++ {
 			statusIdx := rapid.IntRange(0, len(statuses)-1).Draw(t, "statusIdx")
-			// Generate a version string (e.g., v1.0.0 or commit hash)
-			version := rapid.StringMatching(`v[0-9]+\.[0-9]+\.[0-9]+`).Draw(t, "version")
+			// Generate a version number
+			version := rapid.IntRange(1, 100).Draw(t, "version")
 			// Generate a timestamp within the last year
 			daysAgo := rapid.IntRange(0, 365).Draw(t, "daysAgo")
 			timestamp := time.Now().AddDate(0, 0, -daysAgo)
@@ -58,17 +59,10 @@ func TestRollbackListShowsRequiredFields(t *testing.T) {
 
 		// Verify each deployment's required fields are present in the rendered output
 		for _, deployment := range deployments {
-			// Check version is present (may be truncated)
-			versionPresent := false
-			if len(deployment.Version) <= 12 {
-				versionPresent = strings.Contains(view, deployment.Version)
-			} else {
-				// Version is truncated to 9 chars + "..."
-				truncatedVersion := deployment.Version[:9] + "..."
-				versionPresent = strings.Contains(view, truncatedVersion)
-			}
-			if !versionPresent {
-				t.Fatalf("rollback view should contain version %q (or truncated form)", deployment.Version)
+			// Check version is present (formatted as "vN")
+			versionStr := fmt.Sprintf("v%d", deployment.Version)
+			if !strings.Contains(view, versionStr) {
+				t.Fatalf("rollback view should contain version %q", versionStr)
 			}
 
 			// Check status is present
@@ -183,7 +177,7 @@ func TestRollbackNavigation(t *testing.T) {
 			deployments[i] = api.Deployment{
 				ID:        rapid.StringMatching(`[a-f0-9]{8}`).Draw(t, "deployID"),
 				AppName:   appName,
-				Version:   rapid.StringMatching(`v[0-9]+\.[0-9]+\.[0-9]+`).Draw(t, "version"),
+				Version:   rapid.IntRange(1, 100).Draw(t, "version"),
 				Status:    api.DeployStatusSucceeded,
 				CreatedAt: time.Now(),
 			}
@@ -235,7 +229,7 @@ func TestRollbackSelectionTriggersConfirmation(t *testing.T) {
 			deployments[i] = api.Deployment{
 				ID:        rapid.StringMatching(`[a-f0-9]{8}`).Draw(t, "deployID"),
 				AppName:   appName,
-				Version:   rapid.StringMatching(`v[0-9]+\.[0-9]+\.[0-9]+`).Draw(t, "version"),
+				Version:   rapid.IntRange(1, 100).Draw(t, "version"),
 				Status:    api.DeployStatusSucceeded,
 				CreatedAt: time.Now(),
 			}
@@ -280,7 +274,7 @@ func TestRollbackSelectionTriggersConfirmation(t *testing.T) {
 			t.Fatalf("rollback message should have app name %q, got %q", appName, selectedMsg.appName)
 		}
 		if selectedMsg.version != expectedVersion {
-			t.Fatalf("rollback message should have version %q, got %q", expectedVersion, selectedMsg.version)
+			t.Fatalf("rollback message should have version %d, got %d", expectedVersion, selectedMsg.version)
 		}
 
 		// Now send the message to the main model
@@ -292,12 +286,13 @@ func TestRollbackSelectionTriggersConfirmation(t *testing.T) {
 			t.Fatalf("overlay should be OverlayRollbackConfirm after selecting deployment, got %v", updatedModel.GetOverlay())
 		}
 
-		// Verify pending rollback info is set
+		// Verify pending rollback info is set (version is converted to string)
+		expectedVersionStr := fmt.Sprintf("%d", expectedVersion)
 		if updatedModel.GetPendingRollbackApp() != appName {
 			t.Fatalf("pending rollback app should be %q, got %q", appName, updatedModel.GetPendingRollbackApp())
 		}
-		if updatedModel.GetPendingRollbackVersion() != expectedVersion {
-			t.Fatalf("pending rollback version should be %q, got %q", expectedVersion, updatedModel.GetPendingRollbackVersion())
+		if updatedModel.GetPendingRollbackVersion() != expectedVersionStr {
+			t.Fatalf("pending rollback version should be %q, got %q", expectedVersionStr, updatedModel.GetPendingRollbackVersion())
 		}
 
 		// Verify dialog contains app name and version
@@ -306,8 +301,10 @@ func TestRollbackSelectionTriggersConfirmation(t *testing.T) {
 		if !strings.Contains(dialogMessage, appName) {
 			t.Fatalf("dialog message should contain app name %q, got %q", appName, dialogMessage)
 		}
-		if !strings.Contains(dialogMessage, expectedVersion) {
-			t.Fatalf("dialog message should contain version %q, got %q", expectedVersion, dialogMessage)
+		// Dialog message contains "vN" format
+		versionInDialog := fmt.Sprintf("v%d", expectedVersion)
+		if !strings.Contains(dialogMessage, versionInDialog) {
+			t.Fatalf("dialog message should contain version %q, got %q", versionInDialog, dialogMessage)
 		}
 	})
 }
@@ -317,7 +314,7 @@ func TestRollbackConfirmationTriggersAPI(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		// Generate a random app name and version
 		appName := rapid.StringMatching(`[a-z][a-z0-9-]{2,15}`).Draw(t, "appName")
-		version := rapid.StringMatching(`v[0-9]+\.[0-9]+\.[0-9]+`).Draw(t, "version")
+		version := fmt.Sprintf("%d", rapid.IntRange(1, 100).Draw(t, "version"))
 
 		// Create a model with rollback confirmation dialog active
 		model := NewModel(nil)
