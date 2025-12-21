@@ -26,6 +26,10 @@ type Formatter interface {
 	FormatApp(app *api.App) string
 	FormatDeployment(dep *api.Deployment) string
 	FormatServices(services []api.Service) string
+	FormatServicesTable(services []api.Service) string
+	FormatServicesJSON(services []api.Service) string
+	FormatServiceDetail(service *api.Service) string
+	FormatServiceJSON(service *api.Service) string
 	FormatLogs(logs []api.LogEntry) string
 	FormatError(err error) string
 }
@@ -96,7 +100,6 @@ func (f *TableFormatter) FormatApp(app *api.App) string {
 
 	fmt.Fprintf(w, "Name:\t%s\n", app.Name)
 	fmt.Fprintf(w, "Status:\t%s\n", app.Status)
-	fmt.Fprintf(w, "Git Repo:\t%s\n", app.GitRepo)
 	fmt.Fprintf(w, "Services:\t%d\n", app.ServiceCount)
 	fmt.Fprintf(w, "Created:\t%s\n", formatTimestamp(app.CreatedAt))
 	fmt.Fprintf(w, "Updated:\t%s\n", formatTimestamp(app.UpdatedAt))
@@ -134,8 +137,13 @@ func (f *TableFormatter) FormatDeployment(dep *api.Deployment) string {
 	return strings.TrimSuffix(buf.String(), "\n")
 }
 
-// FormatServices formats a list of services as a table.
+// FormatServices formats a list of services as a table (legacy method).
 func (f *TableFormatter) FormatServices(services []api.Service) string {
+	return f.FormatServicesTable(services)
+}
+
+// FormatServicesTable formats a list of services as a table with source info.
+func (f *TableFormatter) FormatServicesTable(services []api.Service) string {
 	if len(services) == 0 {
 		return "No services found."
 	}
@@ -143,18 +151,95 @@ func (f *TableFormatter) FormatServices(services []api.Service) string {
 	var buf bytes.Buffer
 	w := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
 
-	fmt.Fprintln(w, "NAME\tSTATUS\tREPLICAS\tRESOURCE TIER")
+	fmt.Fprintln(w, "NAME\tSOURCE TYPE\tSOURCE\tREPLICAS\tTIER")
 	for _, svc := range services {
-		fmt.Fprintf(w, "%s\t%s\t%d/%d\t%s\n",
+		sourceType, source := getServiceSource(&svc)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n",
 			svc.Name,
-			svc.Status,
-			svc.ReadyReplicas,
+			sourceType,
+			truncateString(source, 40),
 			svc.Replicas,
 			svc.ResourceTier,
 		)
 	}
 	w.Flush()
 	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+// FormatServicesJSON formats a list of services as JSON.
+func (f *TableFormatter) FormatServicesJSON(services []api.Service) string {
+	return NewJSONFormatter(true).FormatServices(services)
+}
+
+// FormatServiceDetail formats a single service with detailed information.
+func (f *TableFormatter) FormatServiceDetail(service *api.Service) string {
+	if service == nil {
+		return "Service not found."
+	}
+
+	var buf bytes.Buffer
+	w := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
+
+	fmt.Fprintf(w, "Name:\t%s\n", service.Name)
+	fmt.Fprintf(w, "Source Type:\t%s\n", service.SourceType)
+
+	switch service.SourceType {
+	case api.SourceTypeGit:
+		fmt.Fprintf(w, "Git Repo:\t%s\n", service.GitRepo)
+		fmt.Fprintf(w, "Git Ref:\t%s\n", service.GitRef)
+		fmt.Fprintf(w, "Flake Output:\t%s\n", service.FlakeOutput)
+	case api.SourceTypeFlake:
+		fmt.Fprintf(w, "Flake URI:\t%s\n", service.FlakeURI)
+	case api.SourceTypeImage:
+		fmt.Fprintf(w, "Image:\t%s\n", service.Image)
+	}
+
+	fmt.Fprintf(w, "Resource Tier:\t%s\n", service.ResourceTier)
+	fmt.Fprintf(w, "Replicas:\t%d\n", service.Replicas)
+
+	if len(service.DependsOn) > 0 {
+		fmt.Fprintf(w, "Depends On:\t%s\n", strings.Join(service.DependsOn, ", "))
+	}
+
+	w.Flush()
+	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+// FormatServiceJSON formats a single service as JSON.
+func (f *TableFormatter) FormatServiceJSON(service *api.Service) string {
+	return NewJSONFormatter(true).toJSON(service)
+}
+
+// getServiceSource returns the source type and source value for a service.
+func getServiceSource(svc *api.Service) (string, string) {
+	switch svc.SourceType {
+	case api.SourceTypeGit:
+		return "git", svc.GitRepo
+	case api.SourceTypeFlake:
+		return "flake", svc.FlakeURI
+	case api.SourceTypeImage:
+		return "image", svc.Image
+	default:
+		// Fallback for services without explicit source type
+		if svc.GitRepo != "" {
+			return "git", svc.GitRepo
+		}
+		if svc.FlakeURI != "" {
+			return "flake", svc.FlakeURI
+		}
+		if svc.Image != "" {
+			return "image", svc.Image
+		}
+		return "-", "-"
+	}
+}
+
+// truncateString truncates a string to the specified length.
+func truncateString(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen-3] + "..."
 }
 
 // FormatLogs formats log entries.
@@ -220,6 +305,26 @@ func (f *JSONFormatter) FormatDeployment(dep *api.Deployment) string {
 // FormatServices formats a list of services as JSON.
 func (f *JSONFormatter) FormatServices(services []api.Service) string {
 	return f.toJSON(services)
+}
+
+// FormatServicesTable formats services as JSON (same as FormatServices for JSON formatter).
+func (f *JSONFormatter) FormatServicesTable(services []api.Service) string {
+	return f.toJSON(services)
+}
+
+// FormatServicesJSON formats services as JSON.
+func (f *JSONFormatter) FormatServicesJSON(services []api.Service) string {
+	return f.toJSON(services)
+}
+
+// FormatServiceDetail formats a single service as JSON.
+func (f *JSONFormatter) FormatServiceDetail(service *api.Service) string {
+	return f.toJSON(service)
+}
+
+// FormatServiceJSON formats a single service as JSON.
+func (f *JSONFormatter) FormatServiceJSON(service *api.Service) string {
+	return f.toJSON(service)
 }
 
 // FormatLogs formats log entries as JSON.

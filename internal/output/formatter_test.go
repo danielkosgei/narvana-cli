@@ -30,7 +30,6 @@ func genApp(t *rapid.T) api.App {
 	app := api.App{
 		ID:           rapid.StringMatching(`[a-f0-9]{8}`).Draw(t, "id"),
 		Name:         name,
-		GitRepo:      "https://github.com/" + rapid.StringMatching(`[a-z]+/[a-z]+`).Draw(t, "repo"),
 		Status:       genAppStatus(t),
 		ServiceCount: rapid.IntRange(0, 10).Draw(t, "service_count"),
 		CreatedAt:    time.Now().Add(-time.Duration(rapid.IntRange(1, 1000).Draw(t, "created_hours")) * time.Hour),
@@ -93,16 +92,41 @@ func genServiceStatus(t *rapid.T) api.ServiceStatus {
 	return statuses[rapid.IntRange(0, len(statuses)-1).Draw(t, "svc_status_idx")]
 }
 
+func genSourceType(t *rapid.T) api.SourceType {
+	sourceTypes := []api.SourceType{
+		api.SourceTypeGit,
+		api.SourceTypeFlake,
+		api.SourceTypeImage,
+	}
+	return sourceTypes[rapid.IntRange(0, len(sourceTypes)-1).Draw(t, "source_type_idx")]
+}
+
 func genService(t *rapid.T) api.Service {
 	replicas := rapid.IntRange(1, 10).Draw(t, "replicas")
-	return api.Service{
-		Name:          rapid.StringMatching(`[a-z][a-z0-9-]{0,15}`).Draw(t, "svc_name"),
-		AppName:       rapid.StringMatching(`[a-z][a-z0-9-]{0,20}`).Draw(t, "app_name"),
-		Status:        genServiceStatus(t),
-		Replicas:      replicas,
-		ReadyReplicas: rapid.IntRange(0, replicas).Draw(t, "ready_replicas"),
-		ResourceTier:  rapid.SampledFrom([]string{"small", "medium", "large"}).Draw(t, "tier"),
+	sourceType := genSourceType(t)
+
+	svc := api.Service{
+		Name:         rapid.StringMatching(`[a-z][a-z0-9-]{0,15}`).Draw(t, "svc_name"),
+		AppName:      rapid.StringMatching(`[a-z][a-z0-9-]{0,20}`).Draw(t, "app_name"),
+		Status:       genServiceStatus(t),
+		Replicas:     replicas,
+		ResourceTier: rapid.SampledFrom([]string{"small", "medium", "large"}).Draw(t, "tier"),
+		SourceType:   sourceType,
 	}
+
+	// Set source based on source type
+	switch sourceType {
+	case api.SourceTypeGit:
+		svc.GitRepo = "github.com/" + rapid.StringMatching(`[a-z]+/[a-z]+`).Draw(t, "git_repo")
+		svc.GitRef = rapid.SampledFrom([]string{"main", "develop", "release/v1.0"}).Draw(t, "git_ref")
+		svc.FlakeOutput = "packages.x86_64-linux.default"
+	case api.SourceTypeFlake:
+		svc.FlakeURI = "github:" + rapid.StringMatching(`[a-z]+/[a-z]+`).Draw(t, "flake_uri") + "#default"
+	case api.SourceTypeImage:
+		svc.Image = "docker.io/" + rapid.StringMatching(`[a-z]+`).Draw(t, "image") + ":latest"
+	}
+
+	return svc
 }
 
 func genLogLevel(t *rapid.T) api.LogLevel {
@@ -403,13 +427,8 @@ func TestServiceFormattingContainsRequiredFields(t *testing.T) {
 				t.Errorf("output missing service name: %s", svc.Name)
 			}
 
-			// Status must be present
-			if !strings.Contains(output, string(svc.Status)) {
-				t.Errorf("output missing service status: %s", svc.Status)
-			}
-
-			// Replica count must be present (format: ready/total)
-			replicaStr := fmt.Sprintf("%d/%d", svc.ReadyReplicas, svc.Replicas)
+			// Replica count must be present
+			replicaStr := fmt.Sprintf("%d", svc.Replicas)
 			if !strings.Contains(output, replicaStr) {
 				t.Errorf("output missing replica count %s for service %s", replicaStr, svc.Name)
 			}
@@ -417,6 +436,12 @@ func TestServiceFormattingContainsRequiredFields(t *testing.T) {
 			// Resource tier must be present
 			if !strings.Contains(output, svc.ResourceTier) {
 				t.Errorf("output missing resource tier %s for service %s", svc.ResourceTier, svc.Name)
+			}
+
+			// Source type must be present (git, flake, or image)
+			sourceTypeStr := string(svc.SourceType)
+			if !strings.Contains(output, sourceTypeStr) {
+				t.Errorf("output missing source type %s for service %s", sourceTypeStr, svc.Name)
 			}
 		}
 	})
