@@ -298,18 +298,21 @@ func (m DashboardModel) View() string {
 	// Empty state
 	if len(m.apps) == 0 {
 		b.WriteString("No applications found.\n\n")
-		b.WriteString(m.helpStyle.Render("Press 'r' to refresh, 'q' to quit"))
+		b.WriteString(m.helpStyle.Render("Press 'c' to create app, 'r' to refresh, 'q' to quit"))
 		return b.String()
 	}
 
+	// Calculate column widths based on terminal width
+	nameWidth, statusWidth, svcWidth, deployWidth := m.calculateColumnWidths()
+
 	// Header
-	header := fmt.Sprintf("%-20s %-12s %-10s %-20s", "NAME", "STATUS", "SERVICES", "LAST DEPLOY")
+	header := fmt.Sprintf("%-*s %-*s %-*s %-*s", nameWidth, "NAME", statusWidth, "STATUS", svcWidth, "SERVICES", deployWidth, "LAST DEPLOY")
 	b.WriteString(m.headerStyle.Render(header))
 	b.WriteString("\n")
 
 	// App list
 	for i, app := range m.apps {
-		row := m.renderAppRow(app)
+		row := m.renderAppRowWithWidths(app, nameWidth, statusWidth, svcWidth, deployWidth)
 		if i == m.cursor {
 			b.WriteString(m.selectedStyle.Render(row))
 		} else {
@@ -319,9 +322,44 @@ func (m DashboardModel) View() string {
 	}
 
 	// Help
-	b.WriteString(m.helpStyle.Render("↑/k up • ↓/j down • enter details • d deploy • l logs • r refresh • q quit"))
+	b.WriteString(m.helpStyle.Render("↑/k up • ↓/j down • enter details • c create • d deploy • l logs • r refresh • q quit"))
 
 	return b.String()
+}
+
+// calculateColumnWidths calculates responsive column widths based on terminal width.
+func (m DashboardModel) calculateColumnWidths() (nameWidth, statusWidth, svcWidth, deployWidth int) {
+	// Default widths for narrow terminals
+	if m.width < 60 {
+		return 15, 10, 8, 12
+	}
+	if m.width < 80 {
+		return 18, 12, 8, 15
+	}
+	if m.width < 100 {
+		return 20, 12, 10, 18
+	}
+	// Wide terminal
+	return 25, 12, 10, 20
+}
+
+// renderAppRowWithWidths renders a single application row with specified column widths.
+func (m DashboardModel) renderAppRowWithWidths(app api.App, nameWidth, statusWidth, svcWidth, deployWidth int) string {
+	// Format status with color
+	statusStr := m.formatStatus(app.Status)
+
+	// Format last deploy time
+	lastDeploy := "Never"
+	if app.LastDeployAt != nil {
+		lastDeploy = formatRelativeTime(*app.LastDeployAt)
+	}
+
+	return fmt.Sprintf("%-*s %-*s %-*d %-*s",
+		nameWidth, truncateString(app.Name, nameWidth),
+		statusWidth, statusStr,
+		svcWidth, app.ServiceCount,
+		deployWidth, lastDeploy,
+	)
 }
 
 // renderAppRow renders a single application row.
