@@ -206,8 +206,7 @@ func (m Model) createApp(name, gitRepo string) tea.Cmd {
 		defer cancel()
 
 		app, err := m.apiClient.CreateApp(ctx, api.CreateAppRequest{
-			Name:    name,
-			GitRepo: gitRepo,
+			Name: name,
 		})
 		if err != nil {
 			return appCreateErrorMsg{err: err}
