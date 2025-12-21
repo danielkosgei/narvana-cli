@@ -30,9 +30,18 @@ var appsListCmd = &cobra.Command{
 var appsCreateCmd = &cobra.Command{
 	Use:   "create <name>",
 	Short: "Create a new application",
-	Long:  `Create a new application with the specified name and git repository.`,
-	Args:  cobra.ExactArgs(1),
-	RunE:  runAppsCreate,
+	Long: `Create a new application with the specified name.
+
+After creating an app, add services using 'narvana services add'.
+
+Examples:
+  # Create an app with OCI build type
+  narvana apps create myapp --build-type oci
+
+  # Create an app with pure-nix build type
+  narvana apps create myapp --build-type pure-nix`,
+	Args: cobra.ExactArgs(1),
+	RunE: runAppsCreate,
 }
 
 var appsInfoCmd = &cobra.Command{
@@ -53,7 +62,6 @@ var appsDeleteCmd = &cobra.Command{
 
 // Flags for apps create
 var (
-	gitRepo      string
 	appBuildType string
 )
 
@@ -65,9 +73,7 @@ func init() {
 	appsCmd.AddCommand(appsDeleteCmd)
 
 	// Flags for create command
-	appsCreateCmd.Flags().StringVar(&gitRepo, "git-repo", "", "Git repository URL (required)")
 	appsCreateCmd.Flags().StringVar(&appBuildType, "build-type", "", "Build type: 'oci' or 'pure-nix' (required)")
-	appsCreateCmd.MarkFlagRequired("git-repo")
 	appsCreateCmd.MarkFlagRequired("build-type")
 }
 
@@ -125,7 +131,6 @@ func runAppsCreate(cmd *cobra.Command, args []string) error {
 
 	req := api.CreateAppRequest{
 		Name:      name,
-		GitRepo:   gitRepo,
 		BuildType: bt,
 	}
 
@@ -140,6 +145,7 @@ func runAppsCreate(cmd *cobra.Command, args []string) error {
 		PrintOutput(GetFormatter().FormatApp(app))
 	} else {
 		fmt.Printf("Application '%s' created successfully!\n", app.Name)
+		fmt.Println("Next step: Add services using 'narvana services add'")
 		PrintOutput(GetFormatter().FormatApp(app))
 	}
 	return nil
