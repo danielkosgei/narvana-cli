@@ -52,7 +52,10 @@ var appsDeleteCmd = &cobra.Command{
 }
 
 // Flags for apps create
-var gitRepo string
+var (
+	gitRepo      string
+	appBuildType string
+)
 
 func init() {
 	rootCmd.AddCommand(appsCmd)
@@ -63,7 +66,9 @@ func init() {
 
 	// Flags for create command
 	appsCreateCmd.Flags().StringVar(&gitRepo, "git-repo", "", "Git repository URL (required)")
+	appsCreateCmd.Flags().StringVar(&appBuildType, "build-type", "", "Build type: 'oci' or 'pure-nix' (required)")
 	appsCreateCmd.MarkFlagRequired("git-repo")
+	appsCreateCmd.MarkFlagRequired("build-type")
 }
 
 
@@ -97,6 +102,20 @@ func runAppsCreate(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
+	// Validate build type
+	var bt api.BuildType
+	switch appBuildType {
+	case "oci":
+		bt = api.BuildTypeOCI
+	case "pure-nix":
+		bt = api.BuildTypePureNix
+	default:
+		cliErr := errors.NewValidationError("build-type", "must be 'oci' or 'pure-nix'")
+		PrintError(cliErr)
+		os.Exit(cliErr.ExitCode())
+		return nil
+	}
+
 	client, err := GetAPIClient()
 	if err != nil {
 		PrintError(err)
@@ -105,8 +124,9 @@ func runAppsCreate(cmd *cobra.Command, args []string) error {
 	}
 
 	req := api.CreateAppRequest{
-		Name:    name,
-		GitRepo: gitRepo,
+		Name:      name,
+		GitRepo:   gitRepo,
+		BuildType: bt,
 	}
 
 	app, err := client.CreateApp(cmd.Context(), req)
