@@ -166,8 +166,9 @@ type CreateSecretRequest struct {
 
 // CreateAppRequest represents a request to create a new application.
 type CreateAppRequest struct {
-	Name    string `json:"name"`
-	GitRepo string `json:"git_repo"`
+	Name      string    `json:"name"`
+	GitRepo   string    `json:"git_repo"`
+	BuildType BuildType `json:"build_type"`
 }
 
 // DeployOptions represents options for deploying an application.
