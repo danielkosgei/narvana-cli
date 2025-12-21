@@ -38,6 +38,7 @@ const (
 	OverlayDeleteSecret
 	OverlayHelp
 	OverlayRollbackConfirm
+	OverlayLoading
 )
 
 // DashboardModel represents the main TUI dashboard.
@@ -277,9 +278,18 @@ func (m DashboardModel) View() string {
 
 	// Error state
 	if m.err != nil {
-		b.WriteString(m.errorStyle.Render("Error: " + m.err.Error()))
-		b.WriteString("\n\n")
-		b.WriteString(m.helpStyle.Render("Press 'r' to retry, 'q' to quit"))
+		// Check if it's an authentication error
+		if cliErr, ok := m.err.(*api.CLIError); ok && cliErr.Code == api.ErrAuthentication {
+			b.WriteString(m.errorStyle.Render("Authentication failed"))
+			b.WriteString("\n\n")
+			b.WriteString(m.helpStyle.Render("Please run 'narvana login' to authenticate"))
+			b.WriteString("\n")
+			b.WriteString(m.helpStyle.Render("Press 'q' to quit"))
+		} else {
+			b.WriteString(m.errorStyle.Render("Error: " + m.err.Error()))
+			b.WriteString("\n\n")
+			b.WriteString(m.helpStyle.Render("Press 'r' to retry, 'q' to quit"))
+		}
 		return b.String()
 	}
 
