@@ -667,7 +667,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case appCreatedMsg:
-		// App created successfully - show success toast and refresh dashboard
+		// App created successfully - hide loading overlay, show success toast and refresh dashboard
+		m.hideLoadingOverlay()
 		m.toast = NewSuccessToast("Application '" + msg.app.Name + "' created successfully")
 		m.dashboard.loading = true
 		m.dashboard.err = nil
@@ -681,7 +682,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.toast.Init()
 
 	case appDeletedMsg:
-		// App deleted successfully - show success toast and refresh dashboard
+		// App deleted successfully - hide loading overlay, show success toast and refresh dashboard
+		m.hideLoadingOverlay()
 		m.pendingDeleteApp = ""
 		m.toast = NewSuccessToast("Application '" + msg.appName + "' deleted successfully")
 		m.dashboard.loading = true
@@ -697,15 +699,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.toast.Init()
 
 	case deployStartedMsg:
-		// Deployment started - show info toast and store deployment
+		// Deployment started - navigate to logs view to show real-time progress
 		m.hideLoadingOverlay()
 		m.pendingDeployApp = ""
 		m.currentDeployment = msg.deployment
-		m.toast = NewInfoToast("Deployment started for '" + msg.appName + "'")
-		// Refresh dashboard to show deploying status
-		m.dashboard.loading = true
-		m.dashboard.err = nil
-		return m, tea.Batch(m.toast.Init(), m.dashboard.spinner.Tick, m.dashboard.loadApps())
+		m.toast = NewInfoToast("Deployment started - viewing logs...")
+		// Navigate to log viewer to show deployment progress
+		m.pushViewHistory()
+		m.viewState = ViewLogs
+		m.logViewer = NewLogViewerModel(msg.appName, m.apiClient)
+		m.helpBar.SetItems(LogViewerHelpItems())
+		return m, tea.Batch(m.toast.Init(), m.logViewer.Init())
 
 	case deployErrorMsg:
 		// Deployment failed - show error toast
@@ -717,7 +721,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case deployStatusMsg:
 		// Deployment status update
-		m.loading = false
+		m.hideLoadingOverlay()
 		if msg.status == api.DeployStatusSucceeded {
 			// Show success toast with URL
 			successMsg := "Deployment succeeded"
@@ -742,10 +746,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Open rollback confirmation dialog
 		m.overlay = OverlayRollbackConfirm
 		m.pendingRollbackApp = msg.appName
-		m.pendingRollbackVersion = msg.version
+		m.pendingRollbackVersion = fmt.Sprintf("%d", msg.version)
 		m.dialog = NewConfirmDialog(
 			"Confirm Rollback",
-			"Are you sure you want to rollback '"+msg.appName+"' to version '"+msg.version+"'?",
+			fmt.Sprintf("Are you sure you want to rollback '%s' to version 'v%d'?", msg.appName, msg.version),
 		)
 		return m, nil
 
@@ -939,17 +943,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.toast.Init()
 
 	case serviceDeployedMsg:
-		// Service deployment started - show info toast and refresh services
+		// Service deployment started - navigate to logs view to show real-time progress
 		m.hideLoadingOverlay()
+		appName := m.pendingDeployServiceApp
 		m.pendingDeployServiceApp = ""
 		m.pendingDeployServiceName = ""
-		m.toast = NewInfoToast("Deployment started for service '" + msg.serviceName + "'")
-		// Refresh the app detail view if we're there
-		if m.viewState == ViewAppDetail {
-			m.appDetail.loading = true
-			return m, tea.Batch(m.toast.Init(), m.appDetail.spinner.Tick, m.appDetail.loadServices())
-		}
-		return m, m.toast.Init()
+		m.currentDeployment = msg.deployment
+		m.toast = NewInfoToast("Deployment started for '" + msg.serviceName + "' - viewing logs...")
+		// Navigate to log viewer to show deployment progress
+		m.pushViewHistory()
+		m.viewState = ViewLogs
+		m.logViewer = NewLogViewerModel(appName, m.apiClient)
+		m.helpBar.SetItems(LogViewerHelpItems())
+		return m, tea.Batch(m.toast.Init(), m.logViewer.Init())
 
 	case serviceDeployErrorMsg:
 		// Service deployment failed - show error toast
@@ -1003,6 +1009,26 @@ func (m Model) forwardToCurrentView(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // handleOverlayUpdate handles updates when an overlay is active.
 func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.Cmd) {
+	// IMPORTANT: API response messages must be processed even during loading overlay
+	// Otherwise the loading spinner will hang forever
+	switch msg.(type) {
+	case appCreatedMsg, appCreateErrorMsg,
+		appDeletedMsg, appDeleteErrorMsg,
+		deployStartedMsg, deployErrorMsg, deployStatusMsg,
+		rollbackStartedMsg, rollbackErrorMsg,
+		serviceScaledMsg, serviceScaleErrorMsg,
+		serviceRestartedMsg, serviceRestartErrorMsg,
+		serviceCreatedMsg, serviceCreateErrorMsg,
+		serviceDeployedMsg, serviceDeployErrorMsg,
+		secretCreatedMsg, secretCreateErrorMsg,
+		secretDeletedMsg, secretDeleteErrorMsg:
+		// These are API response messages - process them in the main Update function
+		// by clearing the overlay and re-calling Update
+		m.overlay = OverlayNone
+		m.loading = false
+		return m.Update(msg)
+	}
+
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		switch msg.String() {
