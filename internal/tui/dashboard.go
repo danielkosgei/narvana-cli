@@ -39,6 +39,8 @@ const (
 	OverlayHelp
 	OverlayRollbackConfirm
 	OverlayLoading
+	OverlayAddService
+	OverlayDeployService
 )
 
 // DashboardModel represents the main TUI dashboard.
