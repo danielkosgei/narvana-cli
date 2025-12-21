@@ -91,16 +91,25 @@ func streamLogs(cmd *cobra.Command, client api.Client, appName string, opts api.
 // formatLogEntry formats a single log entry with color coding.
 func formatLogEntry(entry api.LogEntry) string {
 	timestamp := entry.Timestamp.Format(time.RFC3339)
-	level := string(entry.Level)
-	
+	level := entry.Level
+
+	// Use Source if Service is empty
+	source := entry.Service
+	if source == "" {
+		source = entry.Source
+	}
+	if source == "" {
+		source = "-"
+	}
+
 	// Apply ANSI color codes based on log level
 	var colorCode string
-	switch entry.Level {
-	case api.LogLevelError:
+	switch level {
+	case "error":
 		colorCode = "\033[31m" // Red
-	case api.LogLevelWarn:
+	case "warn", "warning":
 		colorCode = "\033[33m" // Yellow
-	case api.LogLevelDebug:
+	case "debug":
 		colorCode = "\033[90m" // Gray
 	default:
 		colorCode = "" // Default (no color for info)
@@ -115,7 +124,7 @@ func formatLogEntry(entry api.LogEntry) string {
 		colorCode,
 		timestamp,
 		level,
-		entry.Service,
+		source,
 		entry.Message,
 		resetCode,
 	)
