@@ -73,7 +73,6 @@ const (
 type App struct {
 	ID           string     `json:"id"`
 	Name         string     `json:"name"`
-	GitRepo      string     `json:"git_repo"`
 	Status       AppStatus  `json:"status"`
 	ServiceCount int        `json:"service_count"`
 	CreatedAt    time.Time  `json:"created_at"`
@@ -122,14 +121,101 @@ const (
 	ServiceStatusFailed   ServiceStatus = "failed"
 )
 
+// SourceType represents the type of source for a service.
+type SourceType string
+
+const (
+	SourceTypeGit   SourceType = "git"   // Git repo built via Nix flake
+	SourceTypeFlake SourceType = "flake" // Direct flake URI (e.g., nixpkgs#redis)
+	SourceTypeImage SourceType = "image" // Pre-built OCI image
+)
+
+// PortMapping defines a port mapping for a service.
+type PortMapping struct {
+	ContainerPort int    `json:"container_port"`
+	Protocol      string `json:"protocol,omitempty"` // tcp or udp, defaults to tcp
+}
+
+// HealthCheckConfig defines health check settings for a service.
+type HealthCheckConfig struct {
+	Path            string `json:"path,omitempty"`
+	Port            int    `json:"port,omitempty"`
+	IntervalSeconds int    `json:"interval_seconds,omitempty"`
+	TimeoutSeconds  int    `json:"timeout_seconds,omitempty"`
+	Retries         int    `json:"retries,omitempty"`
+}
+
 // Service represents a service within an application.
 type Service struct {
 	Name          string        `json:"name"`
-	AppName       string        `json:"app_name"`
-	Status        ServiceStatus `json:"status"`
+	AppName       string        `json:"app_name,omitempty"`
+	Status        ServiceStatus `json:"status,omitempty"`
 	Replicas      int           `json:"replicas"`
-	ReadyReplicas int           `json:"ready_replicas"`
+	ReadyReplicas int           `json:"ready_replicas,omitempty"`
 	ResourceTier  string        `json:"resource_tier"`
+
+	// Source configuration (exactly one must be set)
+	SourceType SourceType `json:"source_type,omitempty"`
+
+	// Git source (SourceTypeGit)
+	GitRepo     string `json:"git_repo,omitempty"`     // e.g., "github.com/company/web-ui"
+	GitRef      string `json:"git_ref,omitempty"`      // Branch/tag/commit (default: "main")
+	FlakeOutput string `json:"flake_output,omitempty"` // Output path (default: "packages.x86_64-linux.default")
+
+	// Flake source (SourceTypeFlake)
+	FlakeURI string `json:"flake_uri,omitempty"` // e.g., "github:owner/repo#packages.x86_64-linux.api"
+
+	// Image source (SourceTypeImage)
+	Image string `json:"image,omitempty"` // e.g., "docker.io/postgres:16"
+
+	// Runtime configuration
+	Ports       []PortMapping      `json:"ports,omitempty"`
+	HealthCheck *HealthCheckConfig `json:"health_check,omitempty"`
+	DependsOn   []string           `json:"depends_on,omitempty"`
+	EnvVars     map[string]string  `json:"env_vars,omitempty"`
+}
+
+// CreateServiceRequest represents a request to create a new service.
+type CreateServiceRequest struct {
+	Name string `json:"name"`
+
+	// Source (exactly one required)
+	GitRepo     string `json:"git_repo,omitempty"`
+	GitRef      string `json:"git_ref,omitempty"`      // Default: "main"
+	FlakeOutput string `json:"flake_output,omitempty"` // Default: "packages.x86_64-linux.default"
+	FlakeURI    string `json:"flake_uri,omitempty"`
+	Image       string `json:"image,omitempty"`
+
+	// Runtime
+	ResourceTier string             `json:"resource_tier,omitempty"` // Default: "small"
+	Replicas     int                `json:"replicas,omitempty"`      // Default: 1
+	Ports        []PortMapping      `json:"ports,omitempty"`
+	HealthCheck  *HealthCheckConfig `json:"health_check,omitempty"`
+	DependsOn    []string           `json:"depends_on,omitempty"`
+	EnvVars      map[string]string  `json:"env_vars,omitempty"`
+}
+
+// UpdateServiceRequest represents a request to update a service.
+type UpdateServiceRequest struct {
+	// Source updates (can change source type)
+	GitRepo     *string `json:"git_repo,omitempty"`
+	GitRef      *string `json:"git_ref,omitempty"`
+	FlakeOutput *string `json:"flake_output,omitempty"`
+	FlakeURI    *string `json:"flake_uri,omitempty"`
+	Image       *string `json:"image,omitempty"`
+
+	// Runtime updates
+	ResourceTier *string            `json:"resource_tier,omitempty"`
+	Replicas     *int               `json:"replicas,omitempty"`
+	Ports        []PortMapping      `json:"ports,omitempty"`
+	HealthCheck  *HealthCheckConfig `json:"health_check,omitempty"`
+	DependsOn    []string           `json:"depends_on,omitempty"`
+	EnvVars      map[string]string  `json:"env_vars,omitempty"`
+}
+
+// DeployServiceRequest represents a request to deploy a specific service.
+type DeployServiceRequest struct {
+	GitRef string `json:"git_ref,omitempty"` // Optional git ref override
 }
 
 // LogLevel represents the severity level of a log entry.
@@ -167,7 +253,6 @@ type CreateSecretRequest struct {
 // CreateAppRequest represents a request to create a new application.
 type CreateAppRequest struct {
 	Name      string    `json:"name"`
-	GitRepo   string    `json:"git_repo"`
 	BuildType BuildType `json:"build_type"`
 }
 
@@ -203,6 +288,11 @@ type Client interface {
 
 	// Services
 	ListServices(ctx context.Context, appName string) ([]Service, error)
+	GetService(ctx context.Context, appName, serviceName string) (*Service, error)
+	CreateService(ctx context.Context, appName string, req CreateServiceRequest) (*Service, error)
+	UpdateService(ctx context.Context, appName, serviceName string, req UpdateServiceRequest) (*Service, error)
+	DeleteService(ctx context.Context, appName, serviceName string) error
+	DeployService(ctx context.Context, appName, serviceName string, req DeployServiceRequest) (*Deployment, error)
 	ScaleService(ctx context.Context, appName, serviceName string, replicas int) error
 	RestartService(ctx context.Context, appName, serviceName string) error
 
@@ -521,6 +611,71 @@ func (c *HTTPClient) ListServices(ctx context.Context, appName string) ([]Servic
 		return nil, err
 	}
 	return services, nil
+}
+
+// GetService returns a specific service by name.
+func (c *HTTPClient) GetService(ctx context.Context, appName, serviceName string) (*Service, error) {
+	resp, err := c.doRequest(ctx, http.MethodGet, "/v1/apps/"+appName+"/services/"+serviceName, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var service Service
+	if err := c.handleResponse(resp, &service); err != nil {
+		return nil, err
+	}
+	return &service, nil
+}
+
+// CreateService creates a new service for an application.
+func (c *HTTPClient) CreateService(ctx context.Context, appName string, req CreateServiceRequest) (*Service, error) {
+	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/apps/"+appName+"/services", req)
+	if err != nil {
+		return nil, err
+	}
+
+	var service Service
+	if err := c.handleResponse(resp, &service); err != nil {
+		return nil, err
+	}
+	return &service, nil
+}
+
+// UpdateService updates an existing service.
+func (c *HTTPClient) UpdateService(ctx context.Context, appName, serviceName string, req UpdateServiceRequest) (*Service, error) {
+	resp, err := c.doRequest(ctx, http.MethodPatch, "/v1/apps/"+appName+"/services/"+serviceName, req)
+	if err != nil {
+		return nil, err
+	}
+
+	var service Service
+	if err := c.handleResponse(resp, &service); err != nil {
+		return nil, err
+	}
+	return &service, nil
+}
+
+// DeleteService deletes a service from an application.
+func (c *HTTPClient) DeleteService(ctx context.Context, appName, serviceName string) error {
+	resp, err := c.doRequest(ctx, http.MethodDelete, "/v1/apps/"+appName+"/services/"+serviceName, nil)
+	if err != nil {
+		return err
+	}
+	return c.handleResponse(resp, nil)
+}
+
+// DeployService triggers a deployment for a specific service.
+func (c *HTTPClient) DeployService(ctx context.Context, appName, serviceName string, req DeployServiceRequest) (*Deployment, error) {
+	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/apps/"+appName+"/services/"+serviceName+"/deploy", req)
+	if err != nil {
+		return nil, err
+	}
+
+	var deployment Deployment
+	if err := c.handleResponse(resp, &deployment); err != nil {
+		return nil, err
+	}
+	return &deployment, nil
 }
 
 // ScaleService adjusts the replica count for a service.
