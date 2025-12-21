@@ -249,9 +249,18 @@ func (m SecretsModel) View() string {
 
 	// Error state
 	if m.err != nil {
-		b.WriteString(m.errorStyle.Render("Error: " + m.err.Error()))
-		b.WriteString("\n\n")
-		b.WriteString(m.helpStyle.Render("Press 'r' to retry, 'q' to go back"))
+		// Check if it's an authentication error
+		if cliErr, ok := m.err.(*api.CLIError); ok && cliErr.Code == api.ErrAuthentication {
+			b.WriteString(m.errorStyle.Render("Authentication failed"))
+			b.WriteString("\n\n")
+			b.WriteString(m.helpStyle.Render("Please run 'narvana login' to authenticate"))
+			b.WriteString("\n")
+			b.WriteString(m.helpStyle.Render("Press 'q' to go back"))
+		} else {
+			b.WriteString(m.errorStyle.Render("Error: " + m.err.Error()))
+			b.WriteString("\n\n")
+			b.WriteString(m.helpStyle.Render("Press 'r' to retry, 'q' to go back"))
+		}
 		return b.String()
 	}
 
