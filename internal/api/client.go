@@ -101,14 +101,24 @@ const (
 
 // Deployment represents a deployment in the Narvana platform.
 type Deployment struct {
-	ID        string           `json:"id"`
-	AppName   string           `json:"app_name"`
-	Version   string           `json:"version"`
-	BuildType BuildType        `json:"build_type"`
-	Status    DeploymentStatus `json:"status"`
-	URL       string           `json:"url,omitempty"`
-	Error     string           `json:"error,omitempty"`
-	CreatedAt time.Time        `json:"created_at"`
+	ID           string           `json:"id"`
+	AppID        string           `json:"app_id,omitempty"`
+	AppName      string           `json:"app_name,omitempty"`
+	ServiceName  string           `json:"service_name,omitempty"`
+	Version      int              `json:"version,omitempty"`
+	GitRef       string           `json:"git_ref,omitempty"`
+	GitCommit    string           `json:"git_commit,omitempty"`
+	BuildType    BuildType        `json:"build_type"`
+	Artifact     string           `json:"artifact,omitempty"`
+	Status       DeploymentStatus `json:"status"`
+	NodeID       string           `json:"node_id,omitempty"`
+	ResourceTier string           `json:"resource_tier,omitempty"`
+	URL          string           `json:"url,omitempty"`
+	Error        string           `json:"error,omitempty"`
+	CreatedAt    time.Time        `json:"created_at"`
+	UpdatedAt    time.Time        `json:"updated_at,omitempty"`
+	StartedAt    *time.Time       `json:"started_at,omitempty"`
+	FinishedAt   *time.Time       `json:"finished_at,omitempty"`
 }
 
 // ServiceStatus represents the status of a service.
@@ -230,10 +240,13 @@ const (
 
 // LogEntry represents a single log entry.
 type LogEntry struct {
-	Timestamp time.Time `json:"timestamp"`
-	Service   string    `json:"service"`
-	Level     LogLevel  `json:"level"`
-	Message   string    `json:"message"`
+	ID           string    `json:"id,omitempty"`
+	DeploymentID string    `json:"deployment_id,omitempty"`
+	Timestamp    time.Time `json:"timestamp"`
+	Source       string    `json:"source,omitempty"` // "build" or "runtime"
+	Service      string    `json:"service,omitempty"`
+	Level        string    `json:"level"`
+	Message      string    `json:"message"`
 }
 
 // Secret represents an encrypted environment variable for an application.
@@ -252,8 +265,7 @@ type CreateSecretRequest struct {
 
 // CreateAppRequest represents a request to create a new application.
 type CreateAppRequest struct {
-	Name      string    `json:"name"`
-	BuildType BuildType `json:"build_type"`
+	Name string `json:"name"`
 }
 
 // DeployOptions represents options for deploying an application.
@@ -697,6 +709,12 @@ func (c *HTTPClient) RestartService(ctx context.Context, appName, serviceName st
 	return c.handleResponse(resp, nil)
 }
 
+// LogsResponse represents the response from the logs API.
+type LogsResponse struct {
+	DeploymentID string     `json:"deployment_id"`
+	Logs         []LogEntry `json:"logs"`
+}
+
 // GetLogs returns logs for an application.
 func (c *HTTPClient) GetLogs(ctx context.Context, appName string, opts LogOptions) ([]LogEntry, error) {
 	path := "/v1/apps/" + appName + "/logs"
@@ -708,7 +726,7 @@ func (c *HTTPClient) GetLogs(ctx context.Context, appName string, opts LogOption
 		if query != "" {
 			query += "&"
 		}
-		query += fmt.Sprintf("tail=%d", opts.Tail)
+		query += fmt.Sprintf("limit=%d", opts.Tail)
 	}
 	if query != "" {
 		path += "?" + query
@@ -719,11 +737,11 @@ func (c *HTTPClient) GetLogs(ctx context.Context, appName string, opts LogOption
 		return nil, err
 	}
 
-	var logs []LogEntry
-	if err := c.handleResponse(resp, &logs); err != nil {
+	var logsResp LogsResponse
+	if err := c.handleResponse(resp, &logsResp); err != nil {
 		return nil, err
 	}
-	return logs, nil
+	return logsResp.Logs, nil
 }
 
 
