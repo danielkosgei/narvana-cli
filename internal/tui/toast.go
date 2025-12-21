@@ -21,7 +21,7 @@ const (
 )
 
 // DefaultToastDuration is the default duration for toast messages.
-const DefaultToastDuration = 3 * time.Second
+const DefaultToastDuration = 5 * time.Second
 
 // ToastModel represents a temporary notification message.
 type ToastModel struct {
