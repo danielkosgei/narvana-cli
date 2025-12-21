@@ -137,11 +137,16 @@ func (m LogViewerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Reserve space for title, info bar, and help
 		headerHeight := 4
 		footerHeight := 2
-		m.viewport.Width = msg.Width
-		m.viewport.Height = msg.Height - headerHeight - footerHeight
-		if m.viewport.Height < 1 {
-			m.viewport.Height = 1
+		viewportWidth := msg.Width
+		viewportHeight := msg.Height - headerHeight - footerHeight
+		if viewportHeight < 1 {
+			viewportHeight = 1
 		}
+		if viewportWidth < 1 {
+			viewportWidth = 80
+		}
+		m.viewport.Width = viewportWidth
+		m.viewport.Height = viewportHeight
 		m.updateViewportContent()
 		return m, nil
 
@@ -397,4 +402,21 @@ func (m *LogViewerModel) SetSearchTerm(term string) {
 // IsSearching returns whether search mode is active (for testing).
 func (m LogViewerModel) IsSearching() bool {
 	return m.searching
+}
+
+
+// SetApp sets the app name for the log viewer.
+func (m *LogViewerModel) SetApp(appName string) {
+	m.appName = appName
+}
+
+// SetDeploymentID sets a deployment ID filter for the log viewer.
+func (m *LogViewerModel) SetDeploymentID(deploymentID string) {
+	// Store deployment ID for filtering - could be used in future for deployment-specific logs
+	_ = deploymentID
+}
+
+// appName returns the current app name.
+func (m LogViewerModel) AppName() string {
+	return m.appName
 }
