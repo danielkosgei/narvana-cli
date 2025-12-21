@@ -53,7 +53,7 @@ type openRollbackViewMsg struct {
 type rollbackSelectedMsg struct {
 	appName      string
 	deploymentID string
-	version      string
+	version      int
 }
 
 // rollbackStartedMsg is sent when a rollback is triggered.
@@ -287,11 +287,8 @@ func (m RollbackModel) renderDeploymentRow(deployment api.Deployment) string {
 	// Format timestamp
 	timestamp := deployment.CreatedAt.Format("Jan 2, 15:04")
 
-	// Truncate version if needed
-	version := deployment.Version
-	if len(version) > 12 {
-		version = version[:9] + "..."
-	}
+	// Format version as string
+	version := fmt.Sprintf("v%d", deployment.Version)
 
 	return fmt.Sprintf("%-12s %-12s %-20s",
 		version,
