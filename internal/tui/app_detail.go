@@ -349,11 +349,6 @@ func (m AppDetailModel) renderAppInfo() string {
 	b.WriteString(statusStr)
 	b.WriteString("\n")
 
-	// Git Repo
-	b.WriteString(m.labelStyle.Render("Git Repo:"))
-	b.WriteString(m.valueStyle.Render(m.app.GitRepo))
-	b.WriteString("\n")
-
 	// Service Count
 	b.WriteString(m.labelStyle.Render("Services:"))
 	b.WriteString(m.valueStyle.Render(fmt.Sprintf("%d", m.app.ServiceCount)))
