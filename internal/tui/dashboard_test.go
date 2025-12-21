@@ -96,7 +96,6 @@ func generateApp(t *rapid.T, index int) api.App {
 	return api.App{
 		ID:           rapid.StringMatching(`[a-f0-9]{8}`).Draw(t, "appID"),
 		Name:         name,
-		GitRepo:      "https://github.com/example/" + name,
 		Status:       status,
 		ServiceCount: serviceCount,
 		CreatedAt:    createdAt,
