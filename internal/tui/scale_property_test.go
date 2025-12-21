@@ -426,9 +426,9 @@ func TestRestartConfirmTriggersAPI(t *testing.T) {
 		newModel, cmd := model.Update(confirmMsg)
 		updatedModel := newModel.(Model)
 
-		// Verify overlay is closed after confirmation
-		if updatedModel.GetOverlay() != OverlayNone {
-			t.Fatalf("overlay should be OverlayNone after confirmation, got %v", updatedModel.GetOverlay())
+		// Verify overlay is showing loading indicator after confirmation
+		if updatedModel.GetOverlay() != OverlayLoading {
+			t.Fatalf("overlay should be OverlayLoading after confirmation, got %v", updatedModel.GetOverlay())
 		}
 
 		// Verify a command was returned (the restart API call)
