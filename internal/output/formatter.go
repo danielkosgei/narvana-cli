@@ -121,7 +121,7 @@ func (f *TableFormatter) FormatDeployment(dep *api.Deployment) string {
 
 	fmt.Fprintf(w, "Deployment ID:\t%s\n", dep.ID)
 	fmt.Fprintf(w, "Application:\t%s\n", dep.AppName)
-	fmt.Fprintf(w, "Version:\t%s\n", dep.Version)
+	fmt.Fprintf(w, "Version:\tv%d\n", dep.Version)
 	fmt.Fprintf(w, "Build Type:\t%s\n", dep.BuildType)
 	fmt.Fprintf(w, "Status:\t%s\n", dep.Status)
 
@@ -250,10 +250,18 @@ func (f *TableFormatter) FormatLogs(logs []api.LogEntry) string {
 
 	var buf bytes.Buffer
 	for _, entry := range logs {
+		// Use Source if Service is empty
+		source := entry.Service
+		if source == "" {
+			source = entry.Source
+		}
+		if source == "" {
+			source = "-"
+		}
 		fmt.Fprintf(&buf, "%s [%s] %s: %s\n",
 			entry.Timestamp.Format(time.RFC3339),
 			entry.Level,
-			entry.Service,
+			source,
 			entry.Message,
 		)
 	}

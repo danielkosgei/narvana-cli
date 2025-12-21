@@ -66,7 +66,7 @@ func genDeployment(t *rapid.T) api.Deployment {
 	dep := api.Deployment{
 		ID:        rapid.StringMatching(`[a-f0-9]{8}`).Draw(t, "deploy_id"),
 		AppName:   rapid.StringMatching(`[a-z][a-z0-9-]{0,20}`).Draw(t, "app_name"),
-		Version:   rapid.StringMatching(`v[0-9]+\.[0-9]+\.[0-9]+`).Draw(t, "version"),
+		Version:   rapid.IntRange(1, 100).Draw(t, "version"),
 		BuildType: genBuildType(t),
 		Status:    status,
 		CreatedAt: time.Now().Add(-time.Duration(rapid.IntRange(0, 100).Draw(t, "created_hours")) * time.Hour),
@@ -129,13 +129,8 @@ func genService(t *rapid.T) api.Service {
 	return svc
 }
 
-func genLogLevel(t *rapid.T) api.LogLevel {
-	levels := []api.LogLevel{
-		api.LogLevelInfo,
-		api.LogLevelWarn,
-		api.LogLevelError,
-		api.LogLevelDebug,
-	}
+func genLogLevel(t *rapid.T) string {
+	levels := []string{"info", "warn", "error", "debug"}
 	return levels[rapid.IntRange(0, len(levels)-1).Draw(t, "log_level_idx")]
 }
 
