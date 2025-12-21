@@ -298,6 +298,7 @@ func ValidateGitURL(url string) error {
 
 
 // NewCreateAppForm creates a form for creating a new application.
+// Note: Git repo is no longer required at app level - services are added separately.
 func NewCreateAppForm() FormModel {
 	return NewFormModel("Create Application", []FormField{
 		{
@@ -305,12 +306,6 @@ func NewCreateAppForm() FormModel {
 			Placeholder: "my-app",
 			Required:    true,
 			Validator:   ValidateAppName,
-		},
-		{
-			Label:       "Git Repo",
-			Placeholder: "https://github.com/user/repo",
-			Required:    false,
-			Validator:   ValidateGitURL,
 		},
 	})
 }
@@ -428,4 +423,152 @@ func ValidateSecretKey(key string) error {
 	}
 
 	return nil
+}
+
+// ValidateServiceName validates a service name.
+// Service names must be lowercase alphanumeric with hyphens, starting with a letter.
+func ValidateServiceName(name string) error {
+	if len(name) < 2 || len(name) > 63 {
+		return &FormValidationError{
+			Field:   "Name",
+			Message: "must be between 2 and 63 characters",
+		}
+	}
+
+	pattern := regexp.MustCompile(`^[a-z][a-z0-9-]*[a-z0-9]$`)
+	if !pattern.MatchString(name) {
+		return &FormValidationError{
+			Field:   "Name",
+			Message: "must be lowercase alphanumeric with hyphens, starting with a letter",
+		}
+	}
+
+	// Check for consecutive hyphens
+	if strings.Contains(name, "--") {
+		return &FormValidationError{
+			Field:   "Name",
+			Message: "cannot contain consecutive hyphens",
+		}
+	}
+
+	return nil
+}
+
+// ValidateGitRepoURL validates a git repository URL for service source.
+func ValidateGitRepoURL(url string) error {
+	if url == "" {
+		return nil // Optional field - will be validated with other source fields
+	}
+
+	// Accept: github.com/owner/repo, gitlab.com/owner/repo, https://..., git@...
+	validPatterns := []string{
+		`^github\.com/[\w.-]+/[\w.-]+`,
+		`^gitlab\.com/[\w.-]+/[\w.-]+`,
+		`^https?://[\w.-]+/[\w.-]+/[\w.-]+`,
+		`^git@[\w.-]+:[\w.-]+/[\w.-]+`,
+	}
+	for _, pattern := range validPatterns {
+		if matched, _ := regexp.MatchString(pattern, url); matched {
+			return nil
+		}
+	}
+	return &FormValidationError{
+		Field:   "Git Repo",
+		Message: "must be a valid git repository URL (e.g., github.com/owner/repo)",
+	}
+}
+
+// ValidateFlakeURI validates a Nix flake URI.
+func ValidateFlakeURI(uri string) error {
+	if uri == "" {
+		return nil // Optional field - will be validated with other source fields
+	}
+
+	// Accept: github:owner/repo, gitlab:owner/repo, nixpkgs#pkg, path:/local
+	validPatterns := []string{
+		`^github:[\w.-]+/[\w.-]+`,
+		`^gitlab:[\w.-]+/[\w.-]+`,
+		`^nixpkgs#[\w.-]+`,
+		`^path:/`,
+		`^git\+https?://`,
+	}
+	for _, pattern := range validPatterns {
+		if matched, _ := regexp.MatchString(pattern, uri); matched {
+			return nil
+		}
+	}
+	return &FormValidationError{
+		Field:   "Flake URI",
+		Message: "must be a valid flake URI (e.g., github:owner/repo#output)",
+	}
+}
+
+// ValidateImageRef validates an OCI image reference.
+func ValidateImageRef(ref string) error {
+	if ref == "" {
+		return nil // Optional field - will be validated with other source fields
+	}
+
+	// Accept: registry/image:tag, image:tag, image@sha256:...
+	validPattern := `^[\w.-]+(\.[\w.-]+)*(:\d+)?(/[\w.-]+)*(:[a-zA-Z0-9._-]+)?(@sha256:[a-f0-9]+)?$`
+	if matched, _ := regexp.MatchString(validPattern, ref); matched {
+		return nil
+	}
+	return &FormValidationError{
+		Field:   "Image",
+		Message: "must be a valid OCI image reference (e.g., docker.io/postgres:16)",
+	}
+}
+
+// NewAddServiceForm creates a form for adding a new service.
+// The form supports three source types: git, flake, or image.
+// Only one source type should be provided.
+func NewAddServiceForm(appName string) FormModel {
+	return NewFormModel("Add Service - "+appName, []FormField{
+		{
+			Label:       "Name",
+			Placeholder: "my-service",
+			Required:    true,
+			Validator:   ValidateServiceName,
+		},
+		{
+			Label:       "Git Repo",
+			Placeholder: "github.com/owner/repo",
+			Required:    false,
+			Validator:   ValidateGitRepoURL,
+		},
+		{
+			Label:       "Git Ref",
+			Placeholder: "main (default)",
+			Required:    false,
+		},
+		{
+			Label:       "Flake Output",
+			Placeholder: "packages.x86_64-linux.default",
+			Required:    false,
+		},
+		{
+			Label:       "Flake URI",
+			Placeholder: "github:owner/repo#output",
+			Required:    false,
+			Validator:   ValidateFlakeURI,
+		},
+		{
+			Label:       "Image",
+			Placeholder: "docker.io/postgres:16",
+			Required:    false,
+			Validator:   ValidateImageRef,
+		},
+	})
+}
+
+// NewDeployServiceForm creates a form for deploying a specific service.
+func NewDeployServiceForm(appName, serviceName string) FormModel {
+	return NewFormModel("Deploy "+serviceName+" ("+appName+")", []FormField{
+		{
+			Label:       "Git Ref",
+			Placeholder: "main (leave empty for default)",
+			Required:    false,
+		},
+	})
 }
