@@ -35,11 +35,8 @@ var appsCreateCmd = &cobra.Command{
 After creating an app, add services using 'narvana services add'.
 
 Examples:
-  # Create an app with OCI build type
-  narvana apps create myapp --build-type oci
-
-  # Create an app with pure-nix build type
-  narvana apps create myapp --build-type pure-nix`,
+  # Create an app
+  narvana apps create myapp`,
 	Args: cobra.ExactArgs(1),
 	RunE: runAppsCreate,
 }
@@ -62,7 +59,7 @@ var appsDeleteCmd = &cobra.Command{
 
 // Flags for apps create
 var (
-	appBuildType string
+	// Reserved for future flags
 )
 
 func init() {
@@ -71,10 +68,6 @@ func init() {
 	appsCmd.AddCommand(appsCreateCmd)
 	appsCmd.AddCommand(appsInfoCmd)
 	appsCmd.AddCommand(appsDeleteCmd)
-
-	// Flags for create command
-	appsCreateCmd.Flags().StringVar(&appBuildType, "build-type", "", "Build type: 'oci' or 'pure-nix' (required)")
-	appsCreateCmd.MarkFlagRequired("build-type")
 }
 
 
@@ -108,20 +101,6 @@ func runAppsCreate(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	// Validate build type
-	var bt api.BuildType
-	switch appBuildType {
-	case "oci":
-		bt = api.BuildTypeOCI
-	case "pure-nix":
-		bt = api.BuildTypePureNix
-	default:
-		cliErr := errors.NewValidationError("build-type", "must be 'oci' or 'pure-nix'")
-		PrintError(cliErr)
-		os.Exit(cliErr.ExitCode())
-		return nil
-	}
-
 	client, err := GetAPIClient()
 	if err != nil {
 		PrintError(err)
@@ -130,8 +109,7 @@ func runAppsCreate(cmd *cobra.Command, args []string) error {
 	}
 
 	req := api.CreateAppRequest{
-		Name:      name,
-		BuildType: bt,
+		Name: name,
 	}
 
 	app, err := client.CreateApp(cmd.Context(), req)
