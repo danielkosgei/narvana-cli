@@ -350,14 +350,17 @@ func (m AppDetailModel) View() string {
 		return b.String()
 	}
 
+	// Calculate column widths based on terminal width
+	nameWidth, statusWidth, replicaWidth, sourceWidth, configWidth := m.calculateColumnWidths()
+
 	// Services header - updated to show source type
-	header := fmt.Sprintf("%-18s %-10s %-8s %-8s %-30s", "NAME", "STATUS", "REPLICAS", "SOURCE", "CONFIGURATION")
+	header := fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s", nameWidth, "NAME", statusWidth, "STATUS", replicaWidth, "REPLICAS", sourceWidth, "SOURCE", configWidth, "CONFIGURATION")
 	b.WriteString(m.headerStyle.Render(header))
 	b.WriteString("\n")
 
 	// Services list
 	for i, svc := range m.services {
-		row := m.renderServiceRow(svc)
+		row := m.renderServiceRowWithWidths(svc, nameWidth, statusWidth, replicaWidth, sourceWidth, configWidth)
 		if i == m.cursor {
 			b.WriteString(m.selectedStyle.Render(row))
 		} else {
@@ -367,9 +370,41 @@ func (m AppDetailModel) View() string {
 	}
 
 	// Help - updated with new actions
-	b.WriteString(m.helpStyle.Render("↑/k up • ↓/j down • a add • d deploy • x restart • r refresh • esc back • q quit"))
+	b.WriteString(m.helpStyle.Render("↑/k up • ↓/j down • a add • d deploy • s scale • R restart • e secrets • r rollback • esc back"))
 
 	return b.String()
+}
+
+// calculateColumnWidths calculates responsive column widths based on terminal width.
+func (m AppDetailModel) calculateColumnWidths() (nameWidth, statusWidth, replicaWidth, sourceWidth, configWidth int) {
+	// Default widths for narrow terminals
+	if m.width < 80 {
+		return 15, 10, 8, 6, 20
+	}
+	if m.width < 100 {
+		return 18, 10, 8, 8, 25
+	}
+	if m.width < 120 {
+		return 18, 10, 8, 8, 30
+	}
+	// Wide terminal
+	return 20, 10, 8, 8, 35
+}
+
+// renderServiceRowWithWidths renders a single service row with specified column widths.
+func (m AppDetailModel) renderServiceRowWithWidths(svc api.Service, nameWidth, statusWidth, replicaWidth, sourceWidth, configWidth int) string {
+	statusStr := m.formatServiceStatus(svc.Status)
+	replicas := fmt.Sprintf("%d/%d", svc.ReadyReplicas, svc.Replicas)
+	sourceType := m.formatSourceType(svc.SourceType)
+	sourceConfig := m.formatSourceConfig(svc)
+
+	return fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s",
+		nameWidth, truncateString(svc.Name, nameWidth),
+		statusWidth, statusStr,
+		replicaWidth, replicas,
+		sourceWidth, sourceType,
+		configWidth, truncateString(sourceConfig, configWidth),
+	)
 }
 
 // renderAppInfo renders the application information section.
