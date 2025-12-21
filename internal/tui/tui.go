@@ -67,6 +67,13 @@ type Model struct {
 	pendingSecretApp string
 	pendingSecretKey string
 
+	// Pending add service info
+	pendingAddServiceApp string
+
+	// Pending deploy service info
+	pendingDeployServiceApp     string
+	pendingDeployServiceName    string
+
 	// Current deployment (for tracking status)
 	currentDeployment *api.Deployment
 
@@ -192,8 +199,35 @@ type serviceRestartErrorMsg struct {
 	serviceName string
 }
 
+// serviceCreatedMsg is sent when a service is successfully created.
+type serviceCreatedMsg struct {
+	service *api.Service
+	appName string
+}
+
+// serviceCreateErrorMsg is sent when service creation fails.
+type serviceCreateErrorMsg struct {
+	err     error
+	appName string
+}
+
+// serviceDeployedMsg is sent when a service deployment is triggered.
+type serviceDeployedMsg struct {
+	deployment  *api.Deployment
+	appName     string
+	serviceName string
+}
+
+// serviceDeployErrorMsg is sent when service deployment fails.
+type serviceDeployErrorMsg struct {
+	err         error
+	appName     string
+	serviceName string
+}
+
 // createApp creates a new application via the API.
-func (m Model) createApp(name, gitRepo string) tea.Cmd {
+// Note: Git repo is no longer required at app level - services are added separately.
+func (m Model) createApp(name string) tea.Cmd {
 	return func() tea.Msg {
 		if m.apiClient == nil {
 			return appCreateErrorMsg{err: &api.CLIError{
@@ -336,6 +370,79 @@ func (m Model) restartService(appName, serviceName string) tea.Cmd {
 			return serviceRestartErrorMsg{err: err, appName: appName, serviceName: serviceName}
 		}
 		return serviceRestartedMsg{appName: appName, serviceName: serviceName}
+	}
+}
+
+// createServiceFromForm creates a new service via the API from form values.
+func (m Model) createServiceFromForm(appName string, values map[string]string) tea.Cmd {
+	return func() tea.Msg {
+		if m.apiClient == nil {
+			return serviceCreateErrorMsg{
+				err: &api.CLIError{
+					Code:    api.ErrConnection,
+					Message: "API client not initialized",
+				},
+				appName: appName,
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		req := api.CreateServiceRequest{
+			Name: values["Name"],
+		}
+
+		// Set source based on which field is provided
+		if values["Git Repo"] != "" {
+			req.GitRepo = values["Git Repo"]
+			if values["Git Ref"] != "" {
+				req.GitRef = values["Git Ref"]
+			}
+			if values["Flake Output"] != "" {
+				req.FlakeOutput = values["Flake Output"]
+			}
+		} else if values["Flake URI"] != "" {
+			req.FlakeURI = values["Flake URI"]
+		} else if values["Image"] != "" {
+			req.Image = values["Image"]
+		}
+
+		service, err := m.apiClient.CreateService(ctx, appName, req)
+		if err != nil {
+			return serviceCreateErrorMsg{err: err, appName: appName}
+		}
+		return serviceCreatedMsg{service: service, appName: appName}
+	}
+}
+
+// deployServiceFromForm deploys a service via the API from form values.
+func (m Model) deployServiceFromForm(appName, serviceName string, values map[string]string) tea.Cmd {
+	return func() tea.Msg {
+		if m.apiClient == nil {
+			return serviceDeployErrorMsg{
+				err: &api.CLIError{
+					Code:    api.ErrConnection,
+					Message: "API client not initialized",
+				},
+				appName:     appName,
+				serviceName: serviceName,
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		req := api.DeployServiceRequest{}
+		if values["Git Ref"] != "" {
+			req.GitRef = values["Git Ref"]
+		}
+
+		deployment, err := m.apiClient.DeployService(ctx, appName, serviceName, req)
+		if err != nil {
+			return serviceDeployErrorMsg{err: err, appName: appName, serviceName: serviceName}
+		}
+		return serviceDeployedMsg{deployment: deployment, appName: appName, serviceName: serviceName}
 	}
 }
 
@@ -796,6 +903,63 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.toast = NewErrorToast(errMsg)
 		return m, m.toast.Init()
 
+	case openAddServiceFormMsg:
+		// Open add service form overlay
+		m.overlay = OverlayAddService
+		m.pendingAddServiceApp = msg.appName
+		m.form = NewAddServiceForm(msg.appName)
+		return m, m.form.Init()
+
+	case openDeployServiceDialogMsg:
+		// Open deploy service form overlay
+		m.overlay = OverlayDeployService
+		m.pendingDeployServiceApp = msg.appName
+		m.pendingDeployServiceName = msg.serviceName
+		m.form = NewDeployServiceForm(msg.appName, msg.serviceName)
+		return m, m.form.Init()
+
+	case serviceCreatedMsg:
+		// Service created successfully - show success toast and refresh services
+		m.hideLoadingOverlay()
+		m.pendingAddServiceApp = ""
+		m.toast = NewSuccessToast("Service '" + msg.service.Name + "' created successfully")
+		// Refresh the app detail view if we're there
+		if m.viewState == ViewAppDetail {
+			m.appDetail.loading = true
+			return m, tea.Batch(m.toast.Init(), m.appDetail.spinner.Tick, m.appDetail.loadServices())
+		}
+		return m, m.toast.Init()
+
+	case serviceCreateErrorMsg:
+		// Service creation failed - show error toast
+		m.hideLoadingOverlay()
+		m.pendingAddServiceApp = ""
+		errMsg := formatErrorMessage("Failed to create service", msg.err)
+		m.toast = NewErrorToast(errMsg)
+		return m, m.toast.Init()
+
+	case serviceDeployedMsg:
+		// Service deployment started - show info toast and refresh services
+		m.hideLoadingOverlay()
+		m.pendingDeployServiceApp = ""
+		m.pendingDeployServiceName = ""
+		m.toast = NewInfoToast("Deployment started for service '" + msg.serviceName + "'")
+		// Refresh the app detail view if we're there
+		if m.viewState == ViewAppDetail {
+			m.appDetail.loading = true
+			return m, tea.Batch(m.toast.Init(), m.appDetail.spinner.Tick, m.appDetail.loadServices())
+		}
+		return m, m.toast.Init()
+
+	case serviceDeployErrorMsg:
+		// Service deployment failed - show error toast
+		m.hideLoadingOverlay()
+		m.pendingDeployServiceApp = ""
+		m.pendingDeployServiceName = ""
+		errMsg := formatErrorMessage("Failed to deploy service", msg.err)
+		m.toast = NewErrorToast(errMsg)
+		return m, m.toast.Init()
+
 	case ToastDismissedMsg:
 		// Toast already handled above
 		return m, tea.Batch(cmds...)
@@ -880,7 +1044,7 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 		}
 		return m, tea.Batch(cmds...)
 
-	case OverlayCreateApp, OverlayDeploy, OverlayAddSecret:
+	case OverlayCreateApp, OverlayDeploy, OverlayAddSecret, OverlayAddService, OverlayDeployService:
 		// Form overlays
 		newForm, cmd := m.form.Update(msg)
 		m.form = newForm
@@ -893,7 +1057,7 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 				m.overlay = OverlayLoading
 				m.loading = true
 				m.loadingModel = NewLoadingModel("Creating application...")
-				cmds = append(cmds, m.loadingModel.Init(), m.createApp(values["Name"], values["Git Repo"]))
+				cmds = append(cmds, m.loadingModel.Init(), m.createApp(values["Name"]))
 			case OverlayDeploy:
 				// Deploy app via API
 				values := m.form.Values()
@@ -912,11 +1076,28 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 				m.loading = true
 				m.loadingModel = NewLoadingModel("Creating secret...")
 				cmds = append(cmds, m.loadingModel.Init(), m.createSecret(m.pendingSecretApp, values["Key"], values["Value"]))
+			case OverlayAddService:
+				// Create service via API
+				values := m.form.Values()
+				m.overlay = OverlayLoading
+				m.loading = true
+				m.loadingModel = NewLoadingModel("Creating service...")
+				cmds = append(cmds, m.loadingModel.Init(), m.createServiceFromForm(m.pendingAddServiceApp, values))
+			case OverlayDeployService:
+				// Deploy service via API
+				values := m.form.Values()
+				m.overlay = OverlayLoading
+				m.loading = true
+				m.loadingModel = NewLoadingModel("Deploying service...")
+				cmds = append(cmds, m.loadingModel.Init(), m.deployServiceFromForm(m.pendingDeployServiceApp, m.pendingDeployServiceName, values))
 			}
 		} else if m.form.IsCancelled() {
 			m.overlay = OverlayNone
 			m.pendingDeployApp = ""
 			m.pendingSecretApp = ""
+			m.pendingAddServiceApp = ""
+			m.pendingDeployServiceApp = ""
+			m.pendingDeployServiceName = ""
 		}
 		if cmd != nil {
 			cmds = append(cmds, cmd)
@@ -1155,7 +1336,7 @@ func (m Model) renderOverlay() string {
 	switch m.overlay {
 	case OverlayHelp:
 		return m.renderHelpOverlay()
-	case OverlayCreateApp, OverlayDeploy, OverlayAddSecret:
+	case OverlayCreateApp, OverlayDeploy, OverlayAddSecret, OverlayAddService, OverlayDeployService:
 		return m.form.View()
 	case OverlayDeleteApp, OverlayRestartConfirm, OverlayDeleteSecret, OverlayRollbackConfirm:
 		return m.dialog.View()
