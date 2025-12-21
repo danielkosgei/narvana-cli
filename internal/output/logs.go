@@ -19,13 +19,13 @@ const (
 
 // LogLevelColor returns the ANSI color code for a given log level.
 // info: default (no color), warn: yellow, error: red, debug: gray
-func LogLevelColor(level api.LogLevel) string {
+func LogLevelColor(level string) string {
 	switch level {
-	case api.LogLevelError:
+	case "error":
 		return colorRed
-	case api.LogLevelWarn:
+	case "warn", "warning":
 		return colorYellow
-	case api.LogLevelDebug:
+	case "debug":
 		return colorGray
 	default:
 		return "" // info uses default color
@@ -33,17 +33,26 @@ func LogLevelColor(level api.LogLevel) string {
 }
 
 // FormatLogEntryWithColor formats a single log entry with ANSI color coding based on log level.
-// Format: TIMESTAMP [LEVEL] SERVICE: MESSAGE
+// Format: TIMESTAMP [LEVEL] SOURCE: MESSAGE
 func FormatLogEntryWithColor(entry api.LogEntry) string {
 	color := LogLevelColor(entry.Level)
 	timestamp := entry.Timestamp.Format(time.RFC3339)
+
+	// Use Source if Service is empty (control-plane uses Source field)
+	source := entry.Service
+	if source == "" {
+		source = entry.Source
+	}
+	if source == "" {
+		source = "-"
+	}
 
 	if color != "" {
 		return fmt.Sprintf("%s%s [%s] %s: %s%s",
 			color,
 			timestamp,
 			entry.Level,
-			entry.Service,
+			source,
 			entry.Message,
 			colorReset,
 		)
@@ -52,13 +61,13 @@ func FormatLogEntryWithColor(entry api.LogEntry) string {
 	return fmt.Sprintf("%s [%s] %s: %s",
 		timestamp,
 		entry.Level,
-		entry.Service,
+		source,
 		entry.Message,
 	)
 }
 
 // FilterLogsByService filters a list of log entries to only include entries
-// from the specified service. If serviceName is empty, all entries are returned.
+// from the specified service/source. If serviceName is empty, all entries are returned.
 func FilterLogsByService(logs []api.LogEntry, serviceName string) []api.LogEntry {
 	if serviceName == "" {
 		return logs
@@ -66,7 +75,8 @@ func FilterLogsByService(logs []api.LogEntry, serviceName string) []api.LogEntry
 
 	filtered := make([]api.LogEntry, 0)
 	for _, entry := range logs {
-		if entry.Service == serviceName {
+		// Check both Service and Source fields
+		if entry.Service == serviceName || entry.Source == serviceName {
 			filtered = append(filtered, entry)
 		}
 	}
