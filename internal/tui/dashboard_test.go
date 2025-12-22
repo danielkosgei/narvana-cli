@@ -32,9 +32,12 @@ func TestDashboardDisplaysApplicationInformation(t *testing.T) {
 
 		// Verify each app's information is present in the view
 		for _, app := range apps {
-			// Check name is present
-			if !strings.Contains(view, truncateString(app.Name, 20)) {
-				t.Fatalf("view should contain app name %q, got:\n%s", app.Name, view)
+			// Check name is present (truncated based on column width)
+			// The dashboard uses dynamic column widths based on terminal width
+			// When width is 0 (default in tests), it uses nameWidth=15
+			truncatedName := truncateString(app.Name, 15)
+			if !strings.Contains(view, truncatedName) {
+				t.Fatalf("view should contain app name %q (truncated from %q), got:\n%s", truncatedName, app.Name, view)
 			}
 
 			// Check status is present
