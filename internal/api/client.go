@@ -88,6 +88,100 @@ const (
 	BuildTypePureNix BuildType = "pure-nix"
 )
 
+// BuildStrategy represents the method used to build an application.
+type BuildStrategy string
+
+const (
+	BuildStrategyFlake      BuildStrategy = "flake"       // Use existing flake.nix
+	BuildStrategyAutoGo     BuildStrategy = "auto-go"     // Generate flake for Go
+	BuildStrategyAutoRust   BuildStrategy = "auto-rust"   // Generate flake for Rust
+	BuildStrategyAutoNode   BuildStrategy = "auto-node"   // Generate flake for Node.js
+	BuildStrategyAutoPython BuildStrategy = "auto-python" // Generate flake for Python
+	BuildStrategyDockerfile BuildStrategy = "dockerfile"  // Build from Dockerfile
+	BuildStrategyNixpacks   BuildStrategy = "nixpacks"    // Use Nixpacks
+	BuildStrategyAuto       BuildStrategy = "auto"        // Auto-detect
+)
+
+// ValidBuildStrategies returns all valid build strategy options.
+func ValidBuildStrategies() []BuildStrategy {
+	return []BuildStrategy{
+		BuildStrategyFlake,
+		BuildStrategyAutoGo,
+		BuildStrategyAutoRust,
+		BuildStrategyAutoNode,
+		BuildStrategyAutoPython,
+		BuildStrategyDockerfile,
+		BuildStrategyNixpacks,
+		BuildStrategyAuto,
+	}
+}
+
+// IsValidBuildStrategy checks if a string is a valid build strategy.
+func IsValidBuildStrategy(s string) bool {
+	for _, valid := range ValidBuildStrategies() {
+		if string(valid) == s {
+			return true
+		}
+	}
+	return false
+}
+
+// BuildStrategyDescriptions returns descriptions for each build strategy.
+func BuildStrategyDescriptions() map[BuildStrategy]string {
+	return map[BuildStrategy]string{
+		BuildStrategyFlake:      "Use existing flake.nix from repository",
+		BuildStrategyAutoGo:     "Auto-generate flake for Go applications",
+		BuildStrategyAutoRust:   "Auto-generate flake for Rust applications",
+		BuildStrategyAutoNode:   "Auto-generate flake for Node.js applications",
+		BuildStrategyAutoPython: "Auto-generate flake for Python applications",
+		BuildStrategyDockerfile: "Build from Dockerfile (produces OCI image)",
+		BuildStrategyNixpacks:   "Use Nixpacks for automatic builds (produces OCI image)",
+		BuildStrategyAuto:       "Auto-detect the best build strategy",
+	}
+}
+
+// BuildConfig contains strategy-specific configuration options.
+type BuildConfig struct {
+	// Common options
+	BuildCommand string `json:"build_command,omitempty"`
+	StartCommand string `json:"start_command,omitempty"`
+	EntryPoint   string `json:"entry_point,omitempty"`
+	BuildTimeout int    `json:"build_timeout,omitempty"` // seconds, default 1800
+
+	// Go-specific
+	GoVersion  string `json:"go_version,omitempty"`
+	CGOEnabled bool   `json:"cgo_enabled,omitempty"`
+
+	// Node.js-specific
+	NodeVersion    string `json:"node_version,omitempty"`
+	PackageManager string `json:"package_manager,omitempty"` // npm, yarn, pnpm
+
+	// Rust-specific
+	RustEdition string `json:"rust_edition,omitempty"`
+
+	// Python-specific
+	PythonVersion string `json:"python_version,omitempty"`
+
+	// Advanced options
+	ExtraNixPackages []string          `json:"extra_nix_packages,omitempty"`
+	EnvironmentVars  map[string]string `json:"environment_vars,omitempty"`
+
+	// Fallback behavior
+	AutoRetryAsOCI bool `json:"auto_retry_as_oci,omitempty"`
+}
+
+// DetectionResult contains the results of analyzing a repository.
+type DetectionResult struct {
+	Strategy             BuildStrategy          `json:"strategy"`
+	Framework            string                 `json:"framework"`
+	Version              string                 `json:"version"`
+	SuggestedConfig      map[string]interface{} `json:"suggested_config,omitempty"`
+	RecommendedBuildType BuildType              `json:"recommended_build_type"`
+	EntryPoints          []string               `json:"entry_points,omitempty"`
+	Confidence           float64                `json:"confidence"`
+	Warnings             []string               `json:"warnings,omitempty"`
+}
+
 // DeploymentStatus represents the status of a deployment.
 type DeploymentStatus string
 
@@ -178,6 +272,10 @@ type Service struct {
 	// Image source (SourceTypeImage)
 	Image string `json:"image,omitempty"` // e.g., "docker.io/postgres:16"
 
+	// Build strategy
+	BuildStrategy BuildStrategy `json:"build_strategy,omitempty"`
+	BuildConfig   *BuildConfig  `json:"build_config,omitempty"`
+
 	// Runtime configuration
 	Ports       []PortMapping      `json:"ports,omitempty"`
 	HealthCheck *HealthCheckConfig `json:"health_check,omitempty"`
@@ -195,6 +293,10 @@ type CreateServiceRequest struct {
 	FlakeOutput string `json:"flake_output,omitempty"` // Default: "packages.x86_64-linux.default"
 	FlakeURI    string `json:"flake_uri,omitempty"`
 	Image       string `json:"image,omitempty"`
+
+	// Build strategy
+	BuildStrategy BuildStrategy `json:"build_strategy,omitempty"` // Default: "flake"
+	BuildConfig   *BuildConfig  `json:"build_config,omitempty"`
 
 	// Runtime
 	ResourceTier string             `json:"resource_tier,omitempty"` // Default: "small"
@@ -307,6 +409,9 @@ type Client interface {
 	DeployService(ctx context.Context, appName, serviceName string, req DeployServiceRequest) (*Deployment, error)
 	ScaleService(ctx context.Context, appName, serviceName string, replicas int) error
 	RestartService(ctx context.Context, appName, serviceName string) error
+
+	// Build Detection
+	DetectBuildStrategy(ctx context.Context, gitRepo string) (*DetectionResult, error)
 
 	// Logs
 	GetLogs(ctx context.Context, appName string, opts LogOptions) ([]LogEntry, error)
@@ -707,6 +812,26 @@ func (c *HTTPClient) RestartService(ctx context.Context, appName, serviceName st
 		return err
 	}
 	return c.handleResponse(resp, nil)
+}
+
+// DetectBuildStrategyRequest represents a request to detect build strategy.
+type DetectBuildStrategyRequest struct {
+	GitRepo string `json:"git_repo"`
+}
+
+// DetectBuildStrategy detects the build strategy for a git repository.
+func (c *HTTPClient) DetectBuildStrategy(ctx context.Context, gitRepo string) (*DetectionResult, error) {
+	req := DetectBuildStrategyRequest{GitRepo: gitRepo}
+	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/detect", req)
+	if err != nil {
+		return nil, err
+	}
+
+	var result DetectionResult
+	if err := c.handleResponse(resp, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // LogsResponse represents the response from the logs API.
