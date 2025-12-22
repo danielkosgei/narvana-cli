@@ -140,6 +140,28 @@ func BuildStrategyDescriptions() map[BuildStrategy]string {
 	}
 }
 
+// NextJSOptions contains Next.js-specific build options.
+type NextJSOptions struct {
+	OutputMode     string `json:"output_mode,omitempty"`     // "standalone", "export", "default"
+	BasePath       string `json:"base_path,omitempty"`       // Base path for deployment
+	AssetPrefix    string `json:"asset_prefix,omitempty"`    // CDN prefix for assets
+	ImageOptimizer bool   `json:"image_optimizer,omitempty"` // Enable image optimization
+}
+
+// DjangoOptions contains Django-specific build options.
+type DjangoOptions struct {
+	SettingsModule string `json:"settings_module,omitempty"` // e.g., "myapp.settings"
+	StaticRoot     string `json:"static_root,omitempty"`     // Static files directory
+	CollectStatic  bool   `json:"collect_static,omitempty"`  // Run collectstatic
+	Migrations     bool   `json:"migrations,omitempty"`      // Run migrations on deploy
+}
+
+// FastAPIOptions contains FastAPI-specific build options.
+type FastAPIOptions struct {
+	AppModule string `json:"app_module,omitempty"` // e.g., "main:app"
+	Workers   int    `json:"workers,omitempty"`    // Uvicorn workers
+}
+
 // BuildConfig contains strategy-specific configuration options.
 type BuildConfig struct {
 	// Common options
@@ -161,6 +183,11 @@ type BuildConfig struct {
 
 	// Python-specific
 	PythonVersion string `json:"python_version,omitempty"`
+
+	// Framework-specific options
+	NextJSOptions  *NextJSOptions  `json:"nextjs_options,omitempty"`
+	DjangoOptions  *DjangoOptions  `json:"django_options,omitempty"`
+	FastAPIOptions *FastAPIOptions `json:"fastapi_options,omitempty"`
 
 	// Advanced options
 	ExtraNixPackages []string          `json:"extra_nix_packages,omitempty"`
