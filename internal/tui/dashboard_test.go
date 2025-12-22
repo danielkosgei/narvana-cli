@@ -30,12 +30,15 @@ func TestDashboardDisplaysApplicationInformation(t *testing.T) {
 		// Render the view
 		view := dashboard.View()
 
+		// Get the actual column width used by the dashboard
+		// When width is 0 (default in tests), CalculateColumnWidths returns minimum widths
+		nameWidth, _, _, _ := CalculateColumnWidths(dashboard.width)
+
 		// Verify each app's information is present in the view
 		for _, app := range apps {
 			// Check name is present (truncated based on column width)
 			// The dashboard uses dynamic column widths based on terminal width
-			// When width is 0 (default in tests), it uses nameWidth=15
-			truncatedName := truncateString(app.Name, 15)
+			truncatedName := TruncateName(app.Name, nameWidth)
 			if !strings.Contains(view, truncatedName) {
 				t.Fatalf("view should contain app name %q (truncated from %q), got:\n%s", truncatedName, app.Name, view)
 			}
@@ -191,4 +194,213 @@ func max(a, b int) int {
 		return a
 	}
 	return b
+}
+
+
+// **Feature: tui-api-alignment, Property 5: Name Truncation Correctness**
+// **Validates: Requirements 5.1, 5.2**
+// For any app or service name and column width, if the name length exceeds the column width,
+// the displayed name SHALL be truncated to (width - 3) characters followed by "...".
+func TestNameTruncationCorrectness(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a random name (1-100 characters)
+		name := rapid.StringMatching(`[a-zA-Z0-9-]{1,100}`).Draw(t, "name")
+		// Generate a random column width (1-50)
+		width := rapid.IntRange(1, 50).Draw(t, "width")
+
+		result := TruncateName(name, width)
+
+		// Property 1: Result length should never exceed width
+		if len(result) > width {
+			t.Fatalf("truncated name length %d exceeds width %d: name=%q, result=%q",
+				len(result), width, name, result)
+		}
+
+		// Property 2: If name fits within width, it should be unchanged
+		if len(name) <= width {
+			if result != name {
+				t.Fatalf("name %q fits within width %d but was modified to %q",
+					name, width, result)
+			}
+		}
+
+		// Property 3: If name exceeds width and width > 3, result should end with "..."
+		if len(name) > width && width > 3 {
+			if !strings.HasSuffix(result, "...") {
+				t.Fatalf("truncated name should end with '...' when width > 3: name=%q, width=%d, result=%q",
+					name, width, result)
+			}
+			// The truncated part should be (width - 3) characters from the original name
+			expectedPrefix := name[:width-3]
+			if !strings.HasPrefix(result, expectedPrefix) {
+				t.Fatalf("truncated name should start with first %d chars of original: name=%q, width=%d, result=%q, expected prefix=%q",
+					width-3, name, width, result, expectedPrefix)
+			}
+		}
+
+		// Property 4: For very short widths (<=3), just truncate without ellipsis
+		if len(name) > width && width <= 3 {
+			expected := name[:width]
+			if result != expected {
+				t.Fatalf("for width <= 3, should truncate without ellipsis: name=%q, width=%d, result=%q, expected=%q",
+					name, width, result, expected)
+			}
+		}
+	})
+}
+
+// TestNameTruncationEdgeCases tests edge cases for name truncation.
+func TestNameTruncationEdgeCases(t *testing.T) {
+	// Test zero width
+	result := TruncateName("test", 0)
+	if result != "" {
+		t.Fatalf("expected empty string for width 0, got %q", result)
+	}
+
+	// Test negative width
+	result = TruncateName("test", -1)
+	if result != "" {
+		t.Fatalf("expected empty string for negative width, got %q", result)
+	}
+
+	// Test empty name
+	result = TruncateName("", 10)
+	if result != "" {
+		t.Fatalf("expected empty string for empty name, got %q", result)
+	}
+
+	// Test exact fit
+	result = TruncateName("test", 4)
+	if result != "test" {
+		t.Fatalf("expected 'test' for exact fit, got %q", result)
+	}
+
+	// Test width of 1
+	result = TruncateName("test", 1)
+	if result != "t" {
+		t.Fatalf("expected 't' for width 1, got %q", result)
+	}
+
+	// Test width of 3
+	result = TruncateName("testing", 3)
+	if result != "tes" {
+		t.Fatalf("expected 'tes' for width 3, got %q", result)
+	}
+
+	// Test width of 4 (first case where ellipsis is used)
+	result = TruncateName("testing", 4)
+	if result != "t..." {
+		t.Fatalf("expected 't...' for width 4, got %q", result)
+	}
+}
+
+
+// **Feature: tui-api-alignment, Property 6: Column Width Responsiveness**
+// **Validates: Requirements 5.3, 5.4**
+// For any terminal width, the dashboard column widths SHALL sum to less than or equal
+// to the terminal width (when terminal is wide enough), and each column SHALL have
+// a minimum width of 10 characters.
+func TestColumnWidthResponsiveness(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a random terminal width (40-300 to ensure minimum total can be satisfied)
+		// Note: 40 = 4 columns * 10 minimum width
+		terminalWidth := rapid.IntRange(40, 300).Draw(t, "terminalWidth")
+
+		nameWidth, statusWidth, svcWidth, deployWidth := CalculateColumnWidths(terminalWidth)
+
+		// Property 1: Total width should not exceed terminal width
+		totalWidth := nameWidth + statusWidth + svcWidth + deployWidth
+		if totalWidth > terminalWidth {
+			t.Fatalf("total column width %d exceeds terminal width %d: name=%d, status=%d, svc=%d, deploy=%d",
+				totalWidth, terminalWidth, nameWidth, statusWidth, svcWidth, deployWidth)
+		}
+
+		// Property 2: Each column should have minimum width of MinColumnWidth (10)
+		if nameWidth < MinColumnWidth {
+			t.Fatalf("name column width %d is less than minimum %d (terminal width=%d)",
+				nameWidth, MinColumnWidth, terminalWidth)
+		}
+		if statusWidth < MinColumnWidth {
+			t.Fatalf("status column width %d is less than minimum %d (terminal width=%d)",
+				statusWidth, MinColumnWidth, terminalWidth)
+		}
+		if svcWidth < MinColumnWidth {
+			t.Fatalf("services column width %d is less than minimum %d (terminal width=%d)",
+				svcWidth, MinColumnWidth, terminalWidth)
+		}
+		if deployWidth < MinColumnWidth {
+			t.Fatalf("deploy column width %d is less than minimum %d (terminal width=%d)",
+				deployWidth, MinColumnWidth, terminalWidth)
+		}
+
+		// Property 3: Widths should be positive
+		if nameWidth <= 0 || statusWidth <= 0 || svcWidth <= 0 || deployWidth <= 0 {
+			t.Fatalf("all column widths should be positive: name=%d, status=%d, svc=%d, deploy=%d",
+				nameWidth, statusWidth, svcWidth, deployWidth)
+		}
+	})
+}
+
+// TestColumnWidthNarrowTerminal tests behavior for very narrow terminals.
+// When terminal width < minimum total (40), columns use minimum widths for usability.
+func TestColumnWidthNarrowTerminal(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Generate a narrow terminal width (1-39)
+		terminalWidth := rapid.IntRange(1, 39).Draw(t, "terminalWidth")
+
+		nameWidth, statusWidth, svcWidth, deployWidth := CalculateColumnWidths(terminalWidth)
+
+		// For narrow terminals, columns should still have minimum widths for usability
+		if nameWidth < MinColumnWidth {
+			t.Fatalf("name column width %d is less than minimum %d (narrow terminal width=%d)",
+				nameWidth, MinColumnWidth, terminalWidth)
+		}
+		if statusWidth < MinColumnWidth {
+			t.Fatalf("status column width %d is less than minimum %d (narrow terminal width=%d)",
+				statusWidth, MinColumnWidth, terminalWidth)
+		}
+		if svcWidth < MinColumnWidth {
+			t.Fatalf("services column width %d is less than minimum %d (narrow terminal width=%d)",
+				svcWidth, MinColumnWidth, terminalWidth)
+		}
+		if deployWidth < MinColumnWidth {
+			t.Fatalf("deploy column width %d is less than minimum %d (narrow terminal width=%d)",
+				deployWidth, MinColumnWidth, terminalWidth)
+		}
+	})
+}
+
+// TestColumnWidthEdgeCases tests edge cases for column width calculation.
+func TestColumnWidthEdgeCases(t *testing.T) {
+	// Test very narrow terminal (less than minimum total)
+	nameWidth, statusWidth, svcWidth, deployWidth := CalculateColumnWidths(30)
+	if nameWidth < MinColumnWidth || statusWidth < MinColumnWidth || svcWidth < MinColumnWidth || deployWidth < MinColumnWidth {
+		t.Fatalf("columns should have minimum width even for narrow terminals: name=%d, status=%d, svc=%d, deploy=%d",
+			nameWidth, statusWidth, svcWidth, deployWidth)
+	}
+
+	// Test zero width
+	nameWidth, statusWidth, svcWidth, deployWidth = CalculateColumnWidths(0)
+	if nameWidth < MinColumnWidth || statusWidth < MinColumnWidth || svcWidth < MinColumnWidth || deployWidth < MinColumnWidth {
+		t.Fatalf("columns should have minimum width for zero terminal width: name=%d, status=%d, svc=%d, deploy=%d",
+			nameWidth, statusWidth, svcWidth, deployWidth)
+	}
+
+	// Test exact minimum width (40 = 4 columns * 10 minimum)
+	nameWidth, statusWidth, svcWidth, deployWidth = CalculateColumnWidths(40)
+	totalWidth := nameWidth + statusWidth + svcWidth + deployWidth
+	if totalWidth > 40 {
+		t.Fatalf("total width %d should not exceed terminal width 40", totalWidth)
+	}
+
+	// Test wide terminal
+	nameWidth, statusWidth, svcWidth, deployWidth = CalculateColumnWidths(200)
+	totalWidth = nameWidth + statusWidth + svcWidth + deployWidth
+	if totalWidth > 200 {
+		t.Fatalf("total width %d should not exceed terminal width 200", totalWidth)
+	}
+	// Name column should get more space in wide terminals
+	if nameWidth <= MinColumnWidth {
+		t.Fatalf("name column should be wider than minimum in wide terminal: got %d", nameWidth)
+	}
 }

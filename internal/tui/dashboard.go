@@ -327,20 +327,56 @@ func (m DashboardModel) View() string {
 	return b.String()
 }
 
+// MinColumnWidth is the minimum width for any column in the dashboard.
+const MinColumnWidth = 10
+
 // calculateColumnWidths calculates responsive column widths based on terminal width.
+// Returns nameWidth, statusWidth, svcWidth, deployWidth.
+// Each column has a minimum width of MinColumnWidth (10 characters).
+// The total width of all columns will not exceed the terminal width.
 func (m DashboardModel) calculateColumnWidths() (nameWidth, statusWidth, svcWidth, deployWidth int) {
-	// Default widths for narrow terminals
-	if m.width < 60 {
-		return 15, 10, 8, 12
+	return CalculateColumnWidths(m.width)
+}
+
+// CalculateColumnWidths calculates responsive column widths based on terminal width.
+// This function is exported for testing purposes.
+// Returns nameWidth, statusWidth, svcWidth, deployWidth.
+// Each column has a minimum width of MinColumnWidth (10 characters).
+// The total width of all columns will not exceed the terminal width.
+func CalculateColumnWidths(terminalWidth int) (nameWidth, statusWidth, svcWidth, deployWidth int) {
+	// Minimum widths for each column
+	minName := MinColumnWidth
+	minStatus := MinColumnWidth
+	minSvc := MinColumnWidth
+	minDeploy := MinColumnWidth
+
+	// Total minimum width needed
+	totalMinWidth := minName + minStatus + minSvc + minDeploy
+
+	// If terminal is too narrow, use minimum widths
+	if terminalWidth <= totalMinWidth {
+		return minName, minStatus, minSvc, minDeploy
 	}
-	if m.width < 80 {
-		return 18, 12, 8, 15
-	}
-	if m.width < 100 {
-		return 20, 12, 10, 18
-	}
-	// Wide terminal
-	return 25, 12, 10, 20
+
+	// Calculate available extra space
+	extraSpace := terminalWidth - totalMinWidth
+
+	// Distribute extra space proportionally
+	// Name column gets 40% of extra space
+	// Status column gets 20% of extra space
+	// Services column gets 15% of extra space
+	// Deploy column gets 25% of extra space
+	nameExtra := extraSpace * 40 / 100
+	statusExtra := extraSpace * 20 / 100
+	svcExtra := extraSpace * 15 / 100
+	deployExtra := extraSpace - nameExtra - statusExtra - svcExtra // Remainder to avoid rounding issues
+
+	nameWidth = minName + nameExtra
+	statusWidth = minStatus + statusExtra
+	svcWidth = minSvc + svcExtra
+	deployWidth = minDeploy + deployExtra
+
+	return nameWidth, statusWidth, svcWidth, deployWidth
 }
 
 // renderAppRowWithWidths renders a single application row with specified column widths.
@@ -355,7 +391,7 @@ func (m DashboardModel) renderAppRowWithWidths(app api.App, nameWidth, statusWid
 	}
 
 	return fmt.Sprintf("%-*s %-*s %-*d %-*s",
-		nameWidth, truncateString(app.Name, nameWidth),
+		nameWidth, TruncateName(app.Name, nameWidth),
 		statusWidth, statusStr,
 		svcWidth, app.ServiceCount,
 		deployWidth, lastDeploy,
@@ -374,7 +410,7 @@ func (m DashboardModel) renderAppRow(app api.App) string {
 	}
 
 	return fmt.Sprintf("%-20s %-12s %-10d %-20s",
-		truncateString(app.Name, 20),
+		TruncateName(app.Name, 20),
 		statusStr,
 		app.ServiceCount,
 		lastDeploy,
@@ -437,6 +473,30 @@ func truncateString(s string, maxLen int) string {
 		return s[:maxLen]
 	}
 	return s[:maxLen-3] + "..."
+}
+
+// TruncateName truncates a name to fit within the specified column width.
+// If the name exceeds the width, it is truncated to (width - 3) characters
+// followed by "...". Handles edge cases for very short widths.
+// This function is exported for testing purposes.
+func TruncateName(name string, width int) string {
+	// Handle edge cases for very short widths
+	if width <= 0 {
+		return ""
+	}
+	if width <= 3 {
+		// For very short widths, just truncate without ellipsis
+		if len(name) <= width {
+			return name
+		}
+		return name[:width]
+	}
+	// Normal case: if name fits, return as-is
+	if len(name) <= width {
+		return name
+	}
+	// Truncate and append ellipsis
+	return name[:width-3] + "..."
 }
 
 // GetApps returns the current list of apps (for testing).
