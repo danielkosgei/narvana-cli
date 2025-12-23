@@ -188,9 +188,13 @@ func (m DetectionResultsModel) View() string {
 	b.WriteString("\n\n")
 
 	// Loading state
+	// Implements Requirement 3.6 - Display loading spinner with status text.
 	if m.loading {
 		b.WriteString(m.spinner.View())
 		b.WriteString(" Detecting build strategy...")
+		b.WriteString("\n")
+		b.WriteString("  ")
+		b.WriteString(m.helpStyle.Render("Analyzing repository..."))
 		b.WriteString("\n\n")
 		b.WriteString(m.helpStyle.Render("esc cancel"))
 		return m.containerStyle.Render(b.String())
