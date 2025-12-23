@@ -42,6 +42,7 @@ const (
 	OverlayAddService
 	OverlayDeployService
 	OverlayEnhancedAddService
+	OverlayEditService
 )
 
 // DashboardModel represents the main TUI dashboard.
