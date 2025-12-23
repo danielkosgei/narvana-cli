@@ -68,6 +68,15 @@ type openAddServiceFormMsg struct {
 	appName string
 }
 
+// openEditServiceFormMsg signals to open the edit service form.
+// Implements Requirement 6.1 - Provide option to edit build strategy.
+// Implements Requirement 14.2 - Handle E key for edit.
+type openEditServiceFormMsg struct {
+	appName     string
+	serviceName string
+	service     *api.Service
+}
+
 // openDeployServiceDialogMsg signals to open the deploy service dialog.
 type openDeployServiceDialogMsg struct {
 	appName     string
@@ -216,6 +225,22 @@ func (m AppDetailModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case "E":
+		// Edit service - open edit service form (uppercase E)
+		// Implements Requirement 6.1 - Provide option to edit build strategy.
+		// Implements Requirement 14.2 - Handle E key for edit.
+		if len(m.services) > 0 && m.cursor < len(m.services) && m.app != nil {
+			svc := m.services[m.cursor]
+			return m, func() tea.Msg {
+				return openEditServiceFormMsg{
+					appName:     m.app.Name,
+					serviceName: svc.Name,
+					service:     &svc,
+				}
+			}
+		}
+		return m, nil
+
 	case "d":
 		// Deploy service - open deploy service dialog
 		if len(m.services) > 0 && m.cursor < len(m.services) && m.app != nil {
@@ -351,16 +376,16 @@ func (m AppDetailModel) View() string {
 	}
 
 	// Calculate column widths based on terminal width
-	nameWidth, statusWidth, replicaWidth, sourceWidth, configWidth := m.calculateColumnWidths()
+	nameWidth, statusWidth, replicaWidth, sourceWidth, strategyWidth, configWidth := m.calculateColumnWidths()
 
-	// Services header - updated to show source type
-	header := fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s", nameWidth, "NAME", statusWidth, "STATUS", replicaWidth, "REPLICAS", sourceWidth, "SOURCE", configWidth, "CONFIGURATION")
+	// Services header - updated to show source type and build strategy
+	header := fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s %-*s", nameWidth, "NAME", statusWidth, "STATUS", replicaWidth, "REPLICAS", sourceWidth, "SOURCE", strategyWidth, "STRATEGY", configWidth, "CONFIGURATION")
 	b.WriteString(m.headerStyle.Render(header))
 	b.WriteString("\n")
 
 	// Services list
 	for i, svc := range m.services {
-		row := m.renderServiceRowWithWidths(svc, nameWidth, statusWidth, replicaWidth, sourceWidth, configWidth)
+		row := m.renderServiceRowWithWidths(svc, nameWidth, statusWidth, replicaWidth, sourceWidth, strategyWidth, configWidth)
 		if i == m.cursor {
 			b.WriteString(m.selectedStyle.Render(row))
 		} else {
@@ -370,39 +395,41 @@ func (m AppDetailModel) View() string {
 	}
 
 	// Help - updated with new actions
-	b.WriteString(m.helpStyle.Render("↑/k up • ↓/j down • a add • d deploy • s scale • R restart • e secrets • r rollback • esc back"))
+	b.WriteString(m.helpStyle.Render("↑/k up • ↓/j down • a add • E edit • d deploy • s scale • R restart • e secrets • r rollback • esc back"))
 
 	return b.String()
 }
 
 // calculateColumnWidths calculates responsive column widths based on terminal width.
-func (m AppDetailModel) calculateColumnWidths() (nameWidth, statusWidth, replicaWidth, sourceWidth, configWidth int) {
+func (m AppDetailModel) calculateColumnWidths() (nameWidth, statusWidth, replicaWidth, sourceWidth, strategyWidth, configWidth int) {
 	// Default widths for narrow terminals
 	if m.width < 80 {
-		return 15, 10, 8, 6, 20
+		return 12, 8, 6, 6, 10, 15
 	}
 	if m.width < 100 {
-		return 18, 10, 8, 8, 25
+		return 15, 10, 8, 6, 12, 20
 	}
 	if m.width < 120 {
-		return 18, 10, 8, 8, 30
+		return 16, 10, 8, 8, 14, 25
 	}
 	// Wide terminal
-	return 20, 10, 8, 8, 35
+	return 18, 10, 8, 8, 14, 30
 }
 
 // renderServiceRowWithWidths renders a single service row with specified column widths.
-func (m AppDetailModel) renderServiceRowWithWidths(svc api.Service, nameWidth, statusWidth, replicaWidth, sourceWidth, configWidth int) string {
+func (m AppDetailModel) renderServiceRowWithWidths(svc api.Service, nameWidth, statusWidth, replicaWidth, sourceWidth, strategyWidth, configWidth int) string {
 	statusStr := m.formatServiceStatus(svc.Status)
 	replicas := fmt.Sprintf("%d/%d", svc.ReadyReplicas, svc.Replicas)
 	sourceType := m.formatSourceType(svc.SourceType)
+	strategyStr := m.formatBuildStrategy(svc.BuildStrategy)
 	sourceConfig := m.formatSourceConfig(svc)
 
-	return fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s",
+	return fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s %-*s",
 		nameWidth, truncateString(svc.Name, nameWidth),
 		statusWidth, statusStr,
 		replicaWidth, replicas,
 		sourceWidth, sourceType,
+		strategyWidth, truncateString(strategyStr, strategyWidth),
 		configWidth, truncateString(sourceConfig, configWidth),
 	)
 }
@@ -444,13 +471,15 @@ func (m AppDetailModel) renderServiceRow(svc api.Service) string {
 	statusStr := m.formatServiceStatus(svc.Status)
 	replicas := fmt.Sprintf("%d/%d", svc.ReadyReplicas, svc.Replicas)
 	sourceType := m.formatSourceType(svc.SourceType)
+	strategyStr := m.formatBuildStrategy(svc.BuildStrategy)
 	sourceConfig := m.formatSourceConfig(svc)
 
-	return fmt.Sprintf("%-18s %-10s %-8s %-8s %-30s",
+	return fmt.Sprintf("%-18s %-10s %-8s %-8s %-14s %-30s",
 		truncateString(svc.Name, 18),
 		statusStr,
 		replicas,
 		sourceType,
+		strategyStr,
 		truncateString(sourceConfig, 30),
 	)
 }
@@ -494,6 +523,84 @@ func (m AppDetailModel) formatSourceConfig(svc api.Service) string {
 	default:
 		return "-"
 	}
+}
+
+// formatBuildStrategy returns a formatted build strategy string.
+// Implements Requirement 4.1 - Display the build strategy for the service.
+// Implements Requirement 4.3 - Indicate when service has generated flake.
+func (m AppDetailModel) formatBuildStrategy(strategy api.BuildStrategy) string {
+	if strategy == "" {
+		return "-"
+	}
+	
+	// Add indicator for strategies that generate flakes
+	strategyStr := string(strategy)
+	if HasGeneratedFlake(strategy) {
+		strategyStr += " ✨"
+	}
+	return strategyStr
+}
+
+// HasGeneratedFlake returns true if the build strategy generates a flake.
+// Auto-* strategies generate flakes automatically.
+// Implements Requirement 4.3 - Indicate when service has generated flake.
+func HasGeneratedFlake(strategy api.BuildStrategy) bool {
+	switch strategy {
+	case api.BuildStrategyAutoGo,
+		api.BuildStrategyAutoRust,
+		api.BuildStrategyAutoNode,
+		api.BuildStrategyAutoPython,
+		api.BuildStrategyAuto:
+		return true
+	default:
+		return false
+	}
+}
+
+// formatBuildConfig returns a formatted build configuration string.
+// Implements Requirement 4.2 - Display relevant build configuration options.
+func (m AppDetailModel) formatBuildConfig(svc api.Service) string {
+	if svc.BuildConfig == nil {
+		return ""
+	}
+
+	var parts []string
+
+	// Add strategy-specific config info
+	switch svc.BuildStrategy {
+	case api.BuildStrategyAutoGo:
+		if svc.BuildConfig.GoVersion != "" {
+			parts = append(parts, "go:"+svc.BuildConfig.GoVersion)
+		}
+		if svc.BuildConfig.CGOEnabled {
+			parts = append(parts, "cgo")
+		}
+	case api.BuildStrategyAutoNode:
+		if svc.BuildConfig.NodeVersion != "" {
+			parts = append(parts, "node:"+svc.BuildConfig.NodeVersion)
+		}
+		if svc.BuildConfig.PackageManager != "" {
+			parts = append(parts, svc.BuildConfig.PackageManager)
+		}
+	case api.BuildStrategyAutoRust:
+		if svc.BuildConfig.RustEdition != "" {
+			parts = append(parts, "rust:"+svc.BuildConfig.RustEdition)
+		}
+	case api.BuildStrategyAutoPython:
+		if svc.BuildConfig.PythonVersion != "" {
+			parts = append(parts, "py:"+svc.BuildConfig.PythonVersion)
+		}
+	}
+
+	// Add entry point if set
+	if svc.BuildConfig.EntryPoint != "" {
+		parts = append(parts, "entry:"+svc.BuildConfig.EntryPoint)
+	}
+
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ", ")
 }
 
 // formatAppStatus returns a styled app status string.
