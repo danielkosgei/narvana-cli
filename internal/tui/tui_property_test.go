@@ -242,6 +242,9 @@ func TestHelpOverlayToggle(t *testing.T) {
 func TestHelpOverlayContainsShortcuts(t *testing.T) {
 	model := NewModel(nil)
 	model.overlay = OverlayHelp
+	// Make sure the help model is visible and has the right context
+	model.helpModel.SetContext(HelpContextDashboard)
+	model.helpModel = model.helpModel.Show()
 
 	view := model.renderHelpOverlay()
 

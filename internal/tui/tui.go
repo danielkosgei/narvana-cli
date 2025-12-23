@@ -33,6 +33,7 @@ type Model struct {
 	toast      ToastModel
 	selectList SelectModel
 	helpBar    HelpBarModel
+	helpModel  HelpModel
 	loadingModel LoadingModel
 
 	// View history for back navigation
@@ -96,6 +97,7 @@ func NewModel(client api.Client) Model {
 		refreshInterval: 30 * time.Second, // Refresh every 30 seconds
 		overlay:         OverlayNone,
 		helpBar:         NewHelpBarModel(DashboardHelpItems()),
+		helpModel:       NewHelpModel(HelpContextDashboard),
 		viewHistory:     []ViewState{},
 		loading:         false,
 		loadingMessage:  "",
@@ -560,8 +562,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		// Global key handlers
 		switch msg.String() {
-		case "?":
-			// Show help overlay
+		case "?", "f1":
+			// Show help overlay with context-appropriate content
+			m.helpModel.SetContext(ViewStateToHelpContext(m.viewState))
+			m.helpModel = m.helpModel.Show()
 			m.overlay = OverlayHelp
 			return m, nil
 		case "q":
@@ -577,6 +581,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		// Update help model size
+		m.helpModel.SetSize(msg.Width, msg.Height)
 		// Forward to current view
 		return m.forwardToCurrentView(msg)
 
@@ -1040,9 +1046,10 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 			// Close overlay on escape
 			m.overlay = OverlayNone
 			return m, nil
-		case "?":
+		case "?", "f1":
 			// If help overlay is open, close it; otherwise ignore
 			if m.overlay == OverlayHelp {
+				m.helpModel = m.helpModel.Hide()
 				m.overlay = OverlayNone
 				return m, nil
 			}
@@ -1061,12 +1068,14 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 		return m, tea.Batch(cmds...)
 
 	case OverlayHelp:
-		// Help overlay only responds to escape and ?
-		if keyMsg, ok := msg.(tea.KeyMsg); ok {
-			if keyMsg.String() == "esc" || keyMsg.String() == "?" || keyMsg.String() == "q" {
-				m.overlay = OverlayNone
-				return m, nil
-			}
+		// Help overlay - forward messages to HelpModel
+		newHelp, cmd := m.helpModel.Update(msg)
+		m.helpModel = newHelp
+		if !m.helpModel.IsVisible() {
+			m.overlay = OverlayNone
+		}
+		if cmd != nil {
+			cmds = append(cmds, cmd)
 		}
 		return m, tea.Batch(cmds...)
 
@@ -1375,66 +1384,9 @@ func (m Model) renderOverlay() string {
 	}
 }
 
-// renderHelpOverlay renders the full help screen.
+// renderHelpOverlay renders the full help screen using the HelpModel.
 func (m Model) renderHelpOverlay() string {
-	helpStyle := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("205")).
-		Padding(1, 2).
-		Width(60)
-
-	titleStyle := lipgloss.NewStyle().
-		Bold(true).
-		Foreground(lipgloss.Color("205")).
-		MarginBottom(1)
-
-	sectionStyle := lipgloss.NewStyle().
-		Bold(true).
-		Foreground(lipgloss.Color("252")).
-		MarginTop(1)
-
-	keyStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("229"))
-
-	descStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("241"))
-
-	var b strings.Builder
-	b.WriteString(titleStyle.Render("Keyboard Shortcuts"))
-	b.WriteString("\n\n")
-
-	// Navigation
-	b.WriteString(sectionStyle.Render("Navigation"))
-	b.WriteString("\n")
-	b.WriteString(keyStyle.Render("↑/k") + " " + descStyle.Render("Move up") + "\n")
-	b.WriteString(keyStyle.Render("↓/j") + " " + descStyle.Render("Move down") + "\n")
-	b.WriteString(keyStyle.Render("enter") + " " + descStyle.Render("Select/confirm") + "\n")
-	b.WriteString(keyStyle.Render("q") + " " + descStyle.Render("Back/quit") + "\n")
-	b.WriteString(keyStyle.Render("esc") + " " + descStyle.Render("Cancel/close") + "\n")
-
-	// Actions
-	b.WriteString("\n")
-	b.WriteString(sectionStyle.Render("Actions"))
-	b.WriteString("\n")
-	b.WriteString(keyStyle.Render("c") + " " + descStyle.Render("Create app") + "\n")
-	b.WriteString(keyStyle.Render("d") + " " + descStyle.Render("Deploy") + "\n")
-	b.WriteString(keyStyle.Render("x") + " " + descStyle.Render("Delete app") + "\n")
-	b.WriteString(keyStyle.Render("r") + " " + descStyle.Render("Rollback/refresh") + "\n")
-	b.WriteString(keyStyle.Render("s") + " " + descStyle.Render("Scale service") + "\n")
-	b.WriteString(keyStyle.Render("R") + " " + descStyle.Render("Restart service") + "\n")
-	b.WriteString(keyStyle.Render("e") + " " + descStyle.Render("Manage secrets") + "\n")
-	b.WriteString(keyStyle.Render("l") + " " + descStyle.Render("View logs") + "\n")
-
-	// Help
-	b.WriteString("\n")
-	b.WriteString(sectionStyle.Render("Help"))
-	b.WriteString("\n")
-	b.WriteString(keyStyle.Render("?") + " " + descStyle.Render("Toggle this help") + "\n")
-
-	b.WriteString("\n")
-	b.WriteString(descStyle.Render("Press ? or esc to close"))
-
-	return helpStyle.Render(b.String())
+	return m.helpModel.View()
 }
 
 // renderWithOverlay renders the base view with an overlay on top.
@@ -1730,4 +1682,14 @@ func IsAuthError(err error) bool {
 // FormatErrorMessage is a helper function to format error messages (exported for testing).
 func FormatErrorMessage(baseMsg string, err error) string {
 	return formatErrorMessage(baseMsg, err)
+}
+
+// GetHelpModel returns the help model (for testing).
+func (m Model) GetHelpModel() HelpModel {
+	return m.helpModel
+}
+
+// SetHelpModel sets the help model (for testing).
+func (m *Model) SetHelpModel(helpModel HelpModel) {
+	m.helpModel = helpModel
 }
