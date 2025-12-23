@@ -87,7 +87,7 @@ type openDeployServiceDialogMsg struct {
 func NewAppDetail(app *api.App, client api.Client) AppDetailModel {
 	s := spinner.New()
 	s.Spinner = spinner.Dot
-	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("205"))
+	s.Style = SpinnerStyle()
 
 	return AppDetailModel{
 		app:       app,
@@ -97,47 +97,20 @@ func NewAppDetail(app *api.App, client api.Client) AppDetailModel {
 		apiClient: client,
 		spinner:   s,
 
-		// Initialize styles
-		titleStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("205")).
-			MarginBottom(1),
-		labelStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			Width(14),
-		valueStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")),
-		headerStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("240")).
-			BorderBottom(true).
-			BorderStyle(lipgloss.NormalBorder()).
-			BorderForeground(lipgloss.Color("240")),
-		selectedStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("229")).
-			Background(lipgloss.Color("57")),
-		normalStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")),
-		statusRunning: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("42")),
-		statusStarting: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")),
-		statusStopped: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("245")),
-		statusFailed: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("196")),
-		helpStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			MarginTop(1),
-		errorStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("196")).
-			Bold(true),
-		sectionStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("205")).
-			MarginTop(1).
-			MarginBottom(1),
+		// Initialize styles using centralized styles
+		titleStyle:     Styles.Title,
+		labelStyle:     Styles.Label,
+		valueStyle:     Styles.Value,
+		headerStyle:    Styles.Header,
+		selectedStyle:  Styles.Selected,
+		normalStyle:    Styles.Normal,
+		statusRunning:  Styles.StatusRunning,
+		statusStarting: Styles.StatusStarting,
+		statusStopped:  Styles.StatusStopped,
+		statusFailed:   Styles.StatusFailed,
+		helpStyle:      Styles.Help,
+		errorStyle:     Styles.Error,
+		sectionStyle:   Styles.Section,
 	}
 }
 

@@ -74,7 +74,7 @@ type PreviewEditMsg struct{}
 func NewPreviewModel(client api.Client, gitRepo string, strategy api.BuildStrategy, config *api.BuildConfig) PreviewModel {
 	s := spinner.New()
 	s.Spinner = spinner.Dot
-	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("205"))
+	s.Style = SpinnerStyle()
 
 	vp := viewport.New(80, 20)
 	vp.SetContent("")
@@ -95,26 +95,14 @@ func NewPreviewModel(client api.Client, gitRepo string, strategy api.BuildStrate
 		width:        80,
 		height:       24,
 
-		titleStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("205")).
-			MarginBottom(1),
-		contentStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")),
-		warningStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")),
-		errorStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("196")).
-			Bold(true),
-		helpStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			MarginTop(1),
-		containerStyle: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("205")).
-			Padding(1, 2),
-		codeStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("42")),
+		// Initialize styles using centralized styles
+		titleStyle:     PreviewStyles.Title,
+		contentStyle:   PreviewStyles.Content,
+		warningStyle:   PreviewStyles.Warning,
+		errorStyle:     Styles.Error,
+		helpStyle:      PreviewStyles.Help,
+		containerStyle: PreviewStyles.Container,
+		codeStyle:      Styles.Success,
 	}
 }
 
@@ -135,26 +123,14 @@ func NewPreviewModelWithContent(flakeContent string, warnings []string) PreviewM
 		width:        80,
 		height:       24,
 
-		titleStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("205")).
-			MarginBottom(1),
-		contentStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")),
-		warningStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")),
-		errorStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("196")).
-			Bold(true),
-		helpStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			MarginTop(1),
-		containerStyle: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("205")).
-			Padding(1, 2),
-		codeStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("42")),
+		// Initialize styles using centralized styles
+		titleStyle:     PreviewStyles.Title,
+		contentStyle:   PreviewStyles.Content,
+		warningStyle:   PreviewStyles.Warning,
+		errorStyle:     Styles.Error,
+		helpStyle:      PreviewStyles.Help,
+		containerStyle: PreviewStyles.Container,
+		codeStyle:      Styles.Success,
 	}
 }
 

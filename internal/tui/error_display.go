@@ -79,38 +79,17 @@ func NewErrorDisplay(err error) ErrorDisplayModel {
 		selectedAction: 0,
 		actions:        []ErrorAction{},
 
-		titleStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("196")). // Red
-			MarginBottom(1),
-		messageStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")),
-		codeStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			Italic(true),
-		suggestionStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")). // Orange
-			PaddingLeft(2),
-		actionStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			PaddingLeft(4),
-		selectedStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("205")).
-			Bold(true).
-			PaddingLeft(2),
-		helpStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			MarginTop(1),
-		containerStyle: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("196")).
-			Padding(1, 2),
-		warningStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")),
-		ociFallbackStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")).
-			Bold(true).
-			MarginTop(1),
+		// Initialize styles using centralized styles
+		titleStyle:       ErrorDisplayStyles.Title,
+		messageStyle:     ErrorDisplayStyles.Message,
+		codeStyle:        ErrorDisplayStyles.Code,
+		suggestionStyle:  ErrorDisplayStyles.Suggestion,
+		actionStyle:      ErrorDisplayStyles.Action,
+		selectedStyle:    ErrorDisplayStyles.Selected,
+		helpStyle:        ErrorDisplayStyles.Help,
+		containerStyle:   ErrorDisplayStyles.Container,
+		warningStyle:     ErrorDisplayStyles.Warning,
+		ociFallbackStyle: ErrorDisplayStyles.OCIFallback,
 	}
 
 	// Parse the error to extract message and determine retry capability
@@ -589,38 +568,23 @@ func NewOCIFallbackErrorDisplay(originalBuildType, reason string) ErrorDisplayMo
 		ociFallback:    true,
 		ociFallbackMessage: "Build type automatically changed from " + originalBuildType + " to OCI",
 
+		// Initialize styles using centralized styles with warning color for OCI fallback
 		titleStyle: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("214")). // Orange/warning color
+			Foreground(ColorScheme.Warning).
 			MarginBottom(1),
-		messageStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")),
-		codeStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			Italic(true),
-		suggestionStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")).
-			PaddingLeft(2),
-		actionStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			PaddingLeft(4),
-		selectedStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("205")).
-			Bold(true).
-			PaddingLeft(2),
-		helpStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			MarginTop(1),
+		messageStyle:     ErrorDisplayStyles.Message,
+		codeStyle:        ErrorDisplayStyles.Code,
+		suggestionStyle:  ErrorDisplayStyles.Suggestion,
+		actionStyle:      ErrorDisplayStyles.Action,
+		selectedStyle:    ErrorDisplayStyles.Selected,
+		helpStyle:        ErrorDisplayStyles.Help,
 		containerStyle: lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("214")).
+			BorderForeground(ColorScheme.Warning).
 			Padding(1, 2),
-		warningStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")),
-		ociFallbackStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")).
-			Bold(true).
-			MarginTop(1),
+		warningStyle:     ErrorDisplayStyles.Warning,
+		ociFallbackStyle: ErrorDisplayStyles.OCIFallback,
 	}
 
 	m.message = reason
@@ -645,11 +609,11 @@ func NewOCIFallbackErrorDisplay(originalBuildType, reason string) ErrorDisplayMo
 // This can be used inline in other views to show the fallback occurred.
 func ViewOCIFallbackNotification(originalType, newType string) string {
 	style := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("214")).
+		Foreground(ColorScheme.Warning).
 		Bold(true).
 		Padding(0, 1).
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("214"))
+		BorderForeground(ColorScheme.Warning)
 
 	return style.Render("⚠️ Build type changed: " + originalType + " → " + newType)
 }

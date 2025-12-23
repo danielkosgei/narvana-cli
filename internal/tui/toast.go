@@ -51,21 +51,10 @@ func NewToastModel(toastType ToastType, message string, duration time.Duration) 
 		Duration: duration,
 		visible:  true,
 
-		successStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("42")).
-			Background(lipgloss.Color("22")).
-			Padding(0, 1),
-		errorStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("196")).
-			Background(lipgloss.Color("52")).
-			Padding(0, 1),
-		infoStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("39")).
-			Background(lipgloss.Color("17")).
-			Padding(0, 1),
+		// Initialize styles using centralized styles
+		successStyle: ToastStyles.Success,
+		errorStyle:   ToastStyles.Error,
+		infoStyle:    ToastStyles.Info,
 	}
 }
 

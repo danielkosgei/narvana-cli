@@ -65,29 +65,14 @@ func NewConfirmationDialog(title, message string) ConfirmationDialogModel {
 		Options: DefaultConfirmOptions(),
 		visible: false,
 
-		titleStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("214")). // Orange/warning color
-			MarginBottom(1),
-		messageStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")).
-			MarginBottom(1),
-		optionStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			PaddingLeft(4),
-		selectedStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("205")).
-			Bold(true).
-			PaddingLeft(2),
-		helpStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			MarginTop(1),
-		containerStyle: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("214")).
-			Padding(1, 2).
-			Width(50),
-		warningIcon: "⚠️ ",
+		// Initialize styles using centralized styles
+		titleStyle:     ConfirmStyles.Title,
+		messageStyle:   ConfirmStyles.Message,
+		optionStyle:    ConfirmStyles.Option,
+		selectedStyle:  ConfirmStyles.Selected,
+		helpStyle:      ConfirmStyles.Help,
+		containerStyle: ConfirmStyles.Container,
+		warningIcon:    "⚠️ ",
 	}
 }
 

@@ -52,26 +52,13 @@ func NewDialogModel(dialogType DialogType, title, message string) DialogModel {
 		confirmed: false,
 		cancelled: false,
 
-		titleStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("205")).
-			MarginBottom(1),
-		messageStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")).
-			MarginBottom(1),
-		buttonStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")),
-		helpStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			MarginTop(1),
-		containerStyle: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("205")).
-			Padding(1, 2).
-			Width(50),
-		errorStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("196")),
+		// Initialize styles using centralized styles
+		titleStyle:     DialogStyles.Title,
+		messageStyle:   DialogStyles.Message,
+		buttonStyle:    DialogStyles.Button,
+		helpStyle:      DialogStyles.Help,
+		containerStyle: DialogStyles.Container,
+		errorStyle:     DialogStyles.Error,
 	}
 }
 

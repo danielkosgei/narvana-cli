@@ -68,28 +68,14 @@ func NewFormModel(title string, fields []FormField) FormModel {
 		submitted: false,
 		cancelled: false,
 
-		titleStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("205")).
-			MarginBottom(1),
-		labelStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")).
-			Width(15),
-		inputStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")),
-		focusedStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("205")).
-			Bold(true),
-		errorStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("196")).
-			Bold(true),
-		helpStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			MarginTop(1),
-		containerStyle: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("205")).
-			Padding(1, 2),
+		// Initialize styles using centralized styles
+		titleStyle:     FormStyles.Title,
+		labelStyle:     FormStyles.Label,
+		inputStyle:     FormStyles.Input,
+		focusedStyle:   FormStyles.Focused,
+		errorStyle:     FormStyles.Error,
+		helpStyle:      FormStyles.Help,
+		containerStyle: FormStyles.Container,
 	}
 }
 

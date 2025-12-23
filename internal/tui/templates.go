@@ -147,28 +147,14 @@ func NewTemplateSelectorModel() TemplateSelectorModel {
 		cancelled: false,
 		confirmed: false,
 
-		titleStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("205")).
-			MarginBottom(1),
-		optionStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")),
-		selectedStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("229")).
-			Background(lipgloss.Color("57")),
-		descriptionStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			Italic(true),
-		strategyStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("245")),
-		helpStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			MarginTop(1),
-		containerStyle: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("205")).
-			Padding(1, 2),
+		// Initialize styles using centralized styles
+		titleStyle:       TemplateStyles.Title,
+		optionStyle:      TemplateStyles.Normal,
+		selectedStyle:    TemplateStyles.Selected,
+		descriptionStyle: TemplateStyles.Description,
+		strategyStyle:    Styles.Muted,
+		helpStyle:        TemplateStyles.Help,
+		containerStyle:   TemplateStyles.Container,
 	}
 }
 

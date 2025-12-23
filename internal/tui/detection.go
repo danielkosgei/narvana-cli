@@ -64,7 +64,7 @@ type DetectionCancelledMsg struct{}
 func NewDetectionResultsModel(client api.Client, gitRepo string) DetectionResultsModel {
 	s := spinner.New()
 	s.Spinner = spinner.Dot
-	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("205"))
+	s.Style = SpinnerStyle()
 
 	return DetectionResultsModel{
 		result:    nil,
@@ -76,35 +76,17 @@ func NewDetectionResultsModel(client api.Client, gitRepo string) DetectionResult
 		gitRepo:   gitRepo,
 		spinner:   s,
 
-		titleStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("205")).
-			MarginBottom(1),
-		labelStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			Width(16),
-		valueStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")),
-		successStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("42")).
-			Bold(true),
-		warningStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")),
-		errorStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("196")).
-			Bold(true),
-		helpStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			MarginTop(1),
-		containerStyle: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("205")).
-			Padding(1, 2),
-		sectionStyle: lipgloss.NewStyle().
-			MarginTop(1).
-			MarginBottom(1),
-		confidenceStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("42")),
+		// Initialize styles using centralized styles
+		titleStyle:      DetectionStyles.Title,
+		labelStyle:      DetectionStyles.Label,
+		valueStyle:      DetectionStyles.Value,
+		successStyle:    Styles.Success,
+		warningStyle:    DetectionStyles.Warning,
+		errorStyle:      Styles.Error,
+		helpStyle:       DetectionStyles.Help,
+		containerStyle:  DetectionStyles.Container,
+		sectionStyle:    Styles.Section,
+		confidenceStyle: DetectionStyles.Confidence,
 	}
 }
 

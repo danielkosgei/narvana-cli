@@ -370,26 +370,13 @@ func NewHelpModel(context HelpContext) HelpModel {
 		width:   60,
 		height:  20,
 
-		titleStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("205")).
-			MarginBottom(1),
-		sectionStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("252")).
-			MarginTop(1),
-		keyStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("229")).
-			Width(12),
-		descStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")),
-		borderStyle: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("205")).
-			Padding(1, 2),
-		footerStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			MarginTop(1),
+		// Initialize styles using centralized styles
+		titleStyle:   HelpStyles.Title,
+		sectionStyle: HelpStyles.Section,
+		keyStyle:     HelpStyles.Key,
+		descStyle:    HelpStyles.Desc,
+		borderStyle:  HelpStyles.Container,
+		footerStyle:  HelpStyles.Help,
 	}
 }
 

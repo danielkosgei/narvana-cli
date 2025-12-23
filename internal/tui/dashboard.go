@@ -80,7 +80,7 @@ type appsLoadedMsg struct {
 func NewDashboard(client api.Client) DashboardModel {
 	s := spinner.New()
 	s.Spinner = spinner.Dot
-	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("205"))
+	s.Style = SpinnerStyle()
 
 	return DashboardModel{
 		apps:      []api.App{},
@@ -90,37 +90,17 @@ func NewDashboard(client api.Client) DashboardModel {
 		spinner:   s,
 		viewState: ViewDashboard,
 
-		// Initialize styles
-		titleStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("205")).
-			MarginBottom(1),
-		headerStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("240")).
-			BorderBottom(true).
-			BorderStyle(lipgloss.NormalBorder()).
-			BorderForeground(lipgloss.Color("240")),
-		selectedStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("229")).
-			Background(lipgloss.Color("57")),
-		normalStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")),
-		statusRunning: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("42")),
-		statusDeploying: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")),
-		statusStopped: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("245")),
-		statusFailed: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("196")),
-		helpStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			MarginTop(1),
-		errorStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("196")).
-			Bold(true),
+		// Initialize styles using centralized styles
+		titleStyle:      Styles.Title,
+		headerStyle:     Styles.Header,
+		selectedStyle:   Styles.Selected,
+		normalStyle:     Styles.Normal,
+		statusRunning:   Styles.StatusRunning,
+		statusDeploying: Styles.StatusDeploying,
+		statusStopped:   Styles.StatusStopped,
+		statusFailed:    Styles.StatusFailed,
+		helpStyle:       Styles.Help,
+		errorStyle:      Styles.Error,
 	}
 }
 

@@ -150,7 +150,7 @@ type BuildProgressLogMsg struct {
 func NewBuildProgressModel(buildID, serviceName, buildStrategy string) BuildProgressModel {
 	s := spinner.New()
 	s.Spinner = spinner.Dot
-	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("205"))
+	s.Style = SpinnerStyle()
 
 	// Initialize phases with pending status
 	phases := make([]BuildPhaseStatus, len(PhaseOrder)-1) // Exclude "completed" from display
@@ -176,35 +176,21 @@ func NewBuildProgressModel(buildID, serviceName, buildStrategy string) BuildProg
 		width:         80,
 		height:        24,
 
-		titleStyle: lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("205")).
-			MarginBottom(1),
-		phaseStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")),
-		completedStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("42")),
-		runningStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")),
-		pendingStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")),
-		failedStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("196")),
-		progressBarStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("205")),
-		timeStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")),
+		// Initialize styles using centralized styles
+		titleStyle:       BuildProgressStyles.Title,
+		phaseStyle:       BuildProgressStyles.Phase,
+		completedStyle:   BuildProgressStyles.PhaseDone,
+		runningStyle:     BuildProgressStyles.PhaseActive,
+		pendingStyle:     BuildProgressStyles.Phase,
+		failedStyle:      BuildProgressStyles.PhaseFailed,
+		progressBarStyle: BuildProgressStyles.Progress,
+		timeStyle:        BuildProgressStyles.Time,
 		logStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("252")).
+			Foreground(ColorScheme.Foreground).
 			Background(lipgloss.Color("235")).
 			Padding(0, 1),
-		helpStyle: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("241")).
-			MarginTop(1),
-		containerStyle: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("205")).
-			Padding(1, 2),
+		helpStyle:      BuildProgressStyles.Help,
+		containerStyle: BuildProgressStyles.Container,
 	}
 }
 
