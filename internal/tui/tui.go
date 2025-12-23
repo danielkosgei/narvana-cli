@@ -109,9 +109,7 @@ func NewModel(client api.Client) Model {
 		loading:         false,
 		loadingMessage:  "",
 		loadingModel:    NewLoadingModel("Loading..."),
-		overlayStyle: lipgloss.NewStyle().
-			Padding(1, 2).
-			Align(lipgloss.Center),
+		overlayStyle:    OverlayStyle(),
 	}
 }
 
