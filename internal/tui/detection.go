@@ -409,7 +409,7 @@ func PopulateFormFromDetection(result *api.DetectionResult) *AddServiceFormState
 }
 
 // AddServiceFormState tracks the state of the add service form.
-// This is used to populate form fields from detection results.
+// This is used to populate form fields from detection results and templates.
 type AddServiceFormState struct {
 	// Basic fields
 	Name        string
@@ -431,8 +431,21 @@ type AddServiceFormState struct {
 	// Entry point selection
 	SelectedEntryPoint string
 
+	// Port configuration (from templates)
+	DefaultPort int
+
 	// Validation state
 	ValidationErrors map[string]string
+}
+
+// NewAddServiceFormState creates a new form state with default values.
+func NewAddServiceFormState() *AddServiceFormState {
+	return &AddServiceFormState{
+		BuildStrategy:    api.BuildStrategyFlake,
+		BuildType:        api.BuildTypePureNix,
+		BuildConfig:      &api.BuildConfig{},
+		ValidationErrors: make(map[string]string),
+	}
 }
 
 // ApplyDetectionToFormState applies detection results to an existing form state.
