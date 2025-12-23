@@ -343,6 +343,10 @@ type UpdateServiceRequest struct {
 	FlakeURI    *string `json:"flake_uri,omitempty"`
 	Image       *string `json:"image,omitempty"`
 
+	// Build strategy updates
+	BuildStrategy *BuildStrategy `json:"build_strategy,omitempty"`
+	BuildConfig   *BuildConfig   `json:"build_config,omitempty"`
+
 	// Runtime updates
 	ResourceTier *string            `json:"resource_tier,omitempty"`
 	Replicas     *int               `json:"replicas,omitempty"`
