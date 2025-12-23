@@ -29,6 +29,7 @@ type Model struct {
 	// Overlay state
 	overlay    OverlayState
 	form       FormModel
+	enhancedAddServiceForm EnhancedAddServiceFormModel
 	dialog     DialogModel
 	toast      ToastModel
 	selectList SelectModel
@@ -415,6 +416,52 @@ func (m Model) createServiceFromForm(appName string, values map[string]string) t
 			return serviceCreateErrorMsg{err: err, appName: appName}
 		}
 		return serviceCreatedMsg{service: service, appName: appName}
+	}
+}
+
+// createServiceFromEnhancedForm creates a new service via the API from enhanced form values.
+// Implements Requirement 2.5 - Include BuildStrategy and BuildConfig in request.
+func (m Model) createServiceFromEnhancedForm(msg EnhancedServiceFormSubmittedMsg) tea.Cmd {
+	return func() tea.Msg {
+		if m.apiClient == nil {
+			return serviceCreateErrorMsg{
+				err: &api.CLIError{
+					Code:    api.ErrConnection,
+					Message: "API client not initialized",
+				},
+				appName: msg.AppName,
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		req := api.CreateServiceRequest{
+			Name:          msg.Name,
+			BuildStrategy: msg.BuildStrategy,
+			BuildConfig:   msg.BuildConfig,
+		}
+
+		// Set source based on which field is provided
+		if msg.GitRepo != "" {
+			req.GitRepo = msg.GitRepo
+			if msg.GitRef != "" {
+				req.GitRef = msg.GitRef
+			}
+			if msg.FlakeOutput != "" {
+				req.FlakeOutput = msg.FlakeOutput
+			}
+		} else if msg.FlakeURI != "" {
+			req.FlakeURI = msg.FlakeURI
+		} else if msg.Image != "" {
+			req.Image = msg.Image
+		}
+
+		service, err := m.apiClient.CreateService(ctx, msg.AppName, req)
+		if err != nil {
+			return serviceCreateErrorMsg{err: err, appName: msg.AppName}
+		}
+		return serviceCreatedMsg{service: service, appName: msg.AppName}
 	}
 }
 
@@ -914,11 +961,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.toast.Init()
 
 	case openAddServiceFormMsg:
-		// Open add service form overlay
-		m.overlay = OverlayAddService
+		// Open enhanced add service form overlay
+		m.overlay = OverlayEnhancedAddService
 		m.pendingAddServiceApp = msg.appName
-		m.form = NewAddServiceForm(msg.appName)
-		return m, m.form.Init()
+		m.enhancedAddServiceForm = NewEnhancedAddServiceForm(msg.appName, m.apiClient)
+		return m, m.enhancedAddServiceForm.Init()
+
+	case EnhancedServiceFormSubmittedMsg:
+		// Enhanced service form submitted - create service via API
+		m.overlay = OverlayLoading
+		m.loading = true
+		m.loadingModel = NewLoadingModel("Creating service...")
+		return m, tea.Batch(m.loadingModel.Init(), m.createServiceFromEnhancedForm(msg))
+
+	case EnhancedServiceFormCancelledMsg:
+		// Enhanced service form cancelled
+		m.overlay = OverlayNone
+		m.pendingAddServiceApp = ""
+		return m, nil
 
 	case openDeployServiceDialogMsg:
 		// Open deploy service form overlay
@@ -1133,6 +1193,21 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 			m.pendingAddServiceApp = ""
 			m.pendingDeployServiceApp = ""
 			m.pendingDeployServiceName = ""
+		}
+		if cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
+
+	case OverlayEnhancedAddService:
+		// Enhanced add service form overlay
+		newForm, cmd := m.enhancedAddServiceForm.Update(msg)
+		m.enhancedAddServiceForm = newForm
+		if m.enhancedAddServiceForm.IsSubmitted() {
+			// The form sends EnhancedServiceFormSubmittedMsg, handle it below
+		} else if m.enhancedAddServiceForm.IsCancelled() {
+			m.overlay = OverlayNone
+			m.pendingAddServiceApp = ""
 		}
 		if cmd != nil {
 			cmds = append(cmds, cmd)
@@ -1373,6 +1448,8 @@ func (m Model) renderOverlay() string {
 		return m.renderHelpOverlay()
 	case OverlayCreateApp, OverlayDeploy, OverlayAddSecret, OverlayAddService, OverlayDeployService:
 		return m.form.View()
+	case OverlayEnhancedAddService:
+		return m.enhancedAddServiceForm.View()
 	case OverlayDeleteApp, OverlayRestartConfirm, OverlayDeleteSecret, OverlayRollbackConfirm:
 		return m.dialog.View()
 	case OverlayScale:
