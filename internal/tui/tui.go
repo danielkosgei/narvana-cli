@@ -503,18 +503,17 @@ func (m Model) updateServiceBuildStrategy(msg EditServiceFormSubmittedMsg) tea.C
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
-		// Note: The UpdateServiceRequest doesn't currently support BuildStrategy/BuildConfig
-		// This would need to be added to the API client. For now, we'll return an error
-		// indicating this feature is not yet fully implemented.
-		// TODO: Add BuildStrategy and BuildConfig to UpdateServiceRequest when API supports it
-		
-		// For now, we can at least get the service to verify it exists
-		service, err := m.apiClient.GetService(ctx, msg.AppName, msg.ServiceName)
+		// Build the update request with build strategy and config
+		req := api.UpdateServiceRequest{
+			BuildStrategy: &msg.BuildStrategy,
+			BuildConfig:   msg.BuildConfig,
+		}
+
+		service, err := m.apiClient.UpdateService(ctx, msg.AppName, msg.ServiceName, req)
 		if err != nil {
 			return serviceUpdateErrorMsg{err: err, appName: msg.AppName, serviceName: msg.ServiceName}
 		}
 		
-		// Return success with the current service (in a real implementation, this would update)
 		return serviceUpdatedMsg{service: service, appName: msg.AppName, serviceName: msg.ServiceName}
 	}
 }
