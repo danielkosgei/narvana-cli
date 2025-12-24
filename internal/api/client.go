@@ -847,12 +847,12 @@ func (c *HTTPClient) RestartService(ctx context.Context, appName, serviceName st
 
 // DetectBuildStrategyRequest represents a request to detect build strategy.
 type DetectBuildStrategyRequest struct {
-	GitRepo string `json:"git_repo"`
+	GitURL string `json:"git_url"`
 }
 
 // DetectBuildStrategy detects the build strategy for a git repository.
 func (c *HTTPClient) DetectBuildStrategy(ctx context.Context, gitRepo string) (*DetectionResult, error) {
-	req := DetectBuildStrategyRequest{GitRepo: gitRepo}
+	req := DetectBuildStrategyRequest{GitURL: gitRepo}
 	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/detect", req)
 	if err != nil {
 		return nil, err
