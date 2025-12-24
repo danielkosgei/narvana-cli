@@ -185,15 +185,16 @@ func (m PreviewModel) generatePreview() tea.Cmd {
 }
 
 // callPreviewAPI makes the actual API call for preview.
-// This is a placeholder that will be updated when the API endpoint is available.
+// Note: The preview API requires an existing service. For new services,
+// we show a message that preview will be available after the service is created.
 func (m PreviewModel) callPreviewAPI(ctx context.Context) (*PreviewResponse, error) {
-	// The preview API endpoint is not yet implemented in the control-plane.
-	// Return an error indicating this feature is not yet available.
+	// The preview API endpoint requires an existing service.
+	// For new services being created, preview is not yet available.
 	return nil, &api.CLIError{
 		Code:    api.ErrUnknown,
-		Message: "Preview feature not yet available",
-		Details: "The preview API endpoint is not yet implemented",
-		Hint:    "This feature will be available in a future release",
+		Message: "Preview not available for new services",
+		Details: "Preview is available after the service is created. You can preview the generated flake from the service detail view.",
+		Hint:    "Create the service first, then use preview from the service detail view",
 	}
 }
 
