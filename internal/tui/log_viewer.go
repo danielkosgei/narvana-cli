@@ -25,12 +25,18 @@ type LogViewerModel struct {
 	searchTerm  string
 	filter      string // service filter
 	loading     bool
+	streaming   bool // whether we're streaming logs
 	err         error
 	width       int
 	height      int
 	apiClient   api.Client
 	spinner     spinner.Model
 	searching   bool // whether search input is active
+	autoScroll  bool // auto-scroll to bottom on new logs
+
+	// Streaming context
+	streamCtx    context.Context
+	streamCancel context.CancelFunc
 
 	// Styles
 	titleStyle    lipgloss.Style
@@ -46,6 +52,19 @@ type logsLoadedMsg struct {
 	logs []api.LogEntry
 	err  error
 }
+
+// logStreamMsg is sent when a new log entry arrives from streaming.
+type logStreamMsg struct {
+	entry api.LogEntry
+}
+
+// logStreamErrorMsg is sent when log streaming encounters an error.
+type logStreamErrorMsg struct {
+	err error
+}
+
+// logStreamEndedMsg is sent when log streaming ends.
+type logStreamEndedMsg struct{}
 
 // backFromLogsMsg signals navigation back from logs view.
 type backFromLogsMsg struct{}
@@ -72,6 +91,8 @@ func NewLogViewerModel(appName string, client api.Client) LogViewerModel {
 		searchTerm:  "",
 		filter:      "",
 		loading:     true,
+		streaming:   false,
+		autoScroll:  true, // Auto-scroll enabled by default
 		apiClient:   client,
 		spinner:     s,
 		searching:   false,
@@ -99,10 +120,62 @@ func NewLogViewerModel(appName string, client api.Client) LogViewerModel {
 
 // Init initializes the log viewer model.
 func (m LogViewerModel) Init() tea.Cmd {
-	return tea.Batch(m.spinner.Tick, m.loadLogs())
+	return tea.Batch(m.spinner.Tick, m.startLogStream())
 }
 
-// loadLogs fetches logs from the API.
+// startLogStream starts streaming logs from the API.
+func (m LogViewerModel) startLogStream() tea.Cmd {
+	return func() tea.Msg {
+		if m.apiClient == nil {
+			return logsLoadedMsg{logs: []api.LogEntry{}, err: nil}
+		}
+
+		// First, load existing logs
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		opts := api.LogOptions{
+			Service: m.filter,
+			Tail:    500, // Get more logs initially
+		}
+		logs, err := m.apiClient.GetLogs(ctx, m.appName, opts)
+		return logsLoadedMsg{logs: logs, err: err}
+	}
+}
+
+// streamLogs starts the log streaming goroutine.
+func (m *LogViewerModel) streamLogs() tea.Cmd {
+	return func() tea.Msg {
+		if m.apiClient == nil {
+			return logStreamEndedMsg{}
+		}
+
+		// Create a new context for streaming
+		ctx, cancel := context.WithCancel(context.Background())
+		m.streamCtx = ctx
+		m.streamCancel = cancel
+
+		opts := api.LogOptions{
+			Service: m.filter,
+			Follow:  true,
+		}
+
+		ch, err := m.apiClient.StreamLogs(ctx, m.appName, opts)
+		if err != nil {
+			return logStreamErrorMsg{err: err}
+		}
+
+		// Read from the channel and send messages
+		// This runs in a goroutine managed by bubbletea
+		entry, ok := <-ch
+		if !ok {
+			return logStreamEndedMsg{}
+		}
+		return logStreamMsg{entry: entry}
+	}
+}
+
+// loadLogs fetches logs from the API (legacy, kept for compatibility).
 func (m LogViewerModel) loadLogs() tea.Cmd {
 	return func() tea.Msg {
 		if m.apiClient == nil {
@@ -113,7 +186,7 @@ func (m LogViewerModel) loadLogs() tea.Cmd {
 
 		opts := api.LogOptions{
 			Service: m.filter,
-			Tail:    100, // Default to last 100 entries
+			Tail:    500, // Increased from 100 to show more logs
 		}
 		logs, err := m.apiClient.GetLogs(ctx, m.appName, opts)
 		return logsLoadedMsg{logs: logs, err: err}
@@ -134,16 +207,16 @@ func (m LogViewerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		// Reserve space for title, info bar, and help
-		headerHeight := 4
-		footerHeight := 2
+		// Use most of the screen for logs - minimal header/footer
+		headerHeight := 3  // Title + info bar
+		footerHeight := 1  // Help line
 		viewportWidth := msg.Width
 		viewportHeight := msg.Height - headerHeight - footerHeight
-		if viewportHeight < 1 {
-			viewportHeight = 1
+		if viewportHeight < 5 {
+			viewportHeight = 5
 		}
-		if viewportWidth < 1 {
-			viewportWidth = 80
+		if viewportWidth < 40 {
+			viewportWidth = 40
 		}
 		m.viewport.Width = viewportWidth
 		m.viewport.Height = viewportHeight
@@ -157,7 +230,42 @@ func (m LogViewerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.logs = msg.logs
 			m.updateViewportContent()
+			// Auto-scroll to bottom after loading
+			if m.autoScroll {
+				m.viewport.GotoBottom()
+			}
+			// Start streaming after initial load
+			m.streaming = true
+			cmds = append(cmds, m.streamLogs())
 		}
+		return m, tea.Batch(cmds...)
+
+	case logStreamMsg:
+		// Add new log entry
+		m.logs = append(m.logs, msg.entry)
+		// Keep only last 1000 entries to prevent memory issues
+		if len(m.logs) > 1000 {
+			m.logs = m.logs[len(m.logs)-1000:]
+		}
+		m.updateViewportContent()
+		// Auto-scroll to bottom if enabled
+		if m.autoScroll {
+			m.viewport.GotoBottom()
+		}
+		// Continue streaming
+		if m.streaming {
+			cmds = append(cmds, m.streamLogs())
+		}
+		return m, tea.Batch(cmds...)
+
+	case logStreamErrorMsg:
+		// Log streaming error - show but don't stop
+		m.streaming = false
+		// Could retry after a delay
+		return m, nil
+
+	case logStreamEndedMsg:
+		m.streaming = false
 		return m, nil
 
 	case spinner.TickMsg:
@@ -178,10 +286,18 @@ func (m LogViewerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m LogViewerModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "q", "ctrl+c":
+		// Stop streaming before quitting
+		if m.streamCancel != nil {
+			m.streamCancel()
+		}
 		return m, tea.Quit
 
 	case "esc", "backspace":
-		// Navigate back
+		// Stop streaming and navigate back
+		if m.streamCancel != nil {
+			m.streamCancel()
+		}
+		m.streaming = false
 		return m, func() tea.Msg { return backFromLogsMsg{} }
 
 	case "/":
@@ -203,29 +319,43 @@ func (m LogViewerModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.err = nil
 		return m, tea.Batch(m.spinner.Tick, m.loadLogs())
 
+	case "a":
+		// Toggle auto-scroll
+		m.autoScroll = !m.autoScroll
+		if m.autoScroll {
+			m.viewport.GotoBottom()
+		}
+		return m, nil
+
 	case "g":
-		// Go to top
+		// Go to top (disable auto-scroll)
+		m.autoScroll = false
 		m.viewport.GotoTop()
 		return m, nil
 
 	case "G":
-		// Go to bottom
+		// Go to bottom (enable auto-scroll)
+		m.autoScroll = true
 		m.viewport.GotoBottom()
 		return m, nil
 
 	case "j", "down":
+		m.autoScroll = false // Disable auto-scroll when manually scrolling
 		m.viewport.LineDown(1)
 		return m, nil
 
 	case "k", "up":
+		m.autoScroll = false // Disable auto-scroll when manually scrolling
 		m.viewport.LineUp(1)
 		return m, nil
 
 	case "ctrl+d":
+		m.autoScroll = false
 		m.viewport.HalfViewDown()
 		return m, nil
 
 	case "ctrl+u":
+		m.autoScroll = false
 		m.viewport.HalfViewUp()
 		return m, nil
 	}
@@ -292,11 +422,15 @@ func (m *LogViewerModel) updateViewportContent() {
 func (m LogViewerModel) View() string {
 	var b strings.Builder
 
-	// Title
-	b.WriteString(m.titleStyle.Render(fmt.Sprintf("📋 Logs: %s", m.appName)))
+	// Title with streaming indicator
+	title := fmt.Sprintf("📋 Logs: %s", m.appName)
+	if m.streaming {
+		title += " 🔴 LIVE"
+	}
+	b.WriteString(m.titleStyle.Render(title))
 	b.WriteString("\n")
 
-	// Info bar (filter and search status)
+	// Info bar (filter, search, and streaming status)
 	b.WriteString(m.renderInfoBar())
 	b.WriteString("\n")
 
@@ -331,15 +465,19 @@ func (m LogViewerModel) View() string {
 		b.WriteString("\n")
 	}
 
-	// Viewport with logs
+	// Viewport with logs (takes most of the screen)
 	b.WriteString(m.viewport.View())
 	b.WriteString("\n")
 
-	// Help
+	// Help - compact single line
 	if m.searching {
 		b.WriteString(m.helpStyle.Render("enter apply • esc cancel"))
 	} else {
-		b.WriteString(m.helpStyle.Render("↑/k up • ↓/j down • g top • G bottom • / search • f filter • r refresh • esc back • q quit"))
+		autoScrollStatus := "off"
+		if m.autoScroll {
+			autoScrollStatus = "on"
+		}
+		b.WriteString(m.helpStyle.Render(fmt.Sprintf("↑↓ scroll • g/G top/bottom • a auto-scroll(%s) • / search • r refresh • esc back", autoScrollStatus)))
 	}
 
 	return b.String()
@@ -351,6 +489,16 @@ func (m LogViewerModel) renderInfoBar() string {
 
 	// Log count
 	parts = append(parts, m.infoStyle.Render(fmt.Sprintf("%d entries", len(m.logs))))
+
+	// Streaming status
+	if m.streaming {
+		parts = append(parts, lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render("● streaming"))
+	}
+
+	// Auto-scroll status
+	if m.autoScroll {
+		parts = append(parts, m.infoStyle.Render("auto-scroll: on"))
+	}
 
 	// Filter status
 	if m.filter != "" {
@@ -419,4 +567,22 @@ func (m *LogViewerModel) SetDeploymentID(deploymentID string) {
 // appName returns the current app name.
 func (m LogViewerModel) AppName() string {
 	return m.appName
+}
+
+// IsStreaming returns whether log streaming is active.
+func (m LogViewerModel) IsStreaming() bool {
+	return m.streaming
+}
+
+// IsAutoScrolling returns whether auto-scroll is enabled.
+func (m LogViewerModel) IsAutoScrolling() bool {
+	return m.autoScroll
+}
+
+// StopStreaming stops the log streaming.
+func (m *LogViewerModel) StopStreaming() {
+	if m.streamCancel != nil {
+		m.streamCancel()
+	}
+	m.streaming = false
 }
