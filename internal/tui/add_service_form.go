@@ -26,7 +26,7 @@ const (
 
 // EnhancedAddServiceFormModel represents an enhanced form for adding a new service.
 // This form integrates build strategy selection, build type, strategy-specific config fields,
-// keyboard shortcuts (D for detect, P for preview, T for templates), and proper form submission.
+// keyboard shortcuts (Ctrl+D for detect, Ctrl+P for preview, Ctrl+T for templates), and proper form submission.
 // Implements Requirements: 1.1, 2.1-2.6, 14.5, 14.6
 type EnhancedAddServiceFormModel struct {
 	appName string
@@ -35,20 +35,17 @@ type EnhancedAddServiceFormModel struct {
 	// Form state
 	formState *AddServiceFormState
 
-	// Basic fields
-	nameInput       textinput.Model
-	gitRepoInput    textinput.Model
-	gitRefInput     textinput.Model
-	flakeOutputInput textinput.Model
-	flakeURIInput   textinput.Model
-	imageInput      textinput.Model
+	// Basic fields (simplified: only name, git repo, git ref)
+	nameInput    textinput.Model
+	gitRepoInput textinput.Model
+	gitRefInput  textinput.Model
 
 	// Strategy-specific fields (dynamically shown)
-	strategyFields []textinput.Model
+	strategyFields      []textinput.Model
 	strategyFieldLabels []string
 
 	// Current focused field index
-	focused int
+	focused     int
 	totalFields int
 
 	// Sub-models for overlays
@@ -67,17 +64,17 @@ type EnhancedAddServiceFormModel struct {
 	err       error
 
 	// Styles
-	titleStyle       lipgloss.Style
-	labelStyle       lipgloss.Style
-	inputStyle       lipgloss.Style
-	focusedStyle     lipgloss.Style
-	errorStyle       lipgloss.Style
-	helpStyle        lipgloss.Style
-	containerStyle   lipgloss.Style
-	sectionStyle     lipgloss.Style
-	shortcutStyle    lipgloss.Style
-	disabledStyle    lipgloss.Style
-	warningStyle     lipgloss.Style
+	titleStyle     lipgloss.Style
+	labelStyle     lipgloss.Style
+	inputStyle     lipgloss.Style
+	focusedStyle   lipgloss.Style
+	errorStyle     lipgloss.Style
+	helpStyle      lipgloss.Style
+	containerStyle lipgloss.Style
+	sectionStyle   lipgloss.Style
+	shortcutStyle  lipgloss.Style
+	disabledStyle  lipgloss.Style
+	warningStyle   lipgloss.Style
 }
 
 // EnhancedServiceFormSubmittedMsg is sent when the enhanced form is submitted.
@@ -86,9 +83,6 @@ type EnhancedServiceFormSubmittedMsg struct {
 	Name          string
 	GitRepo       string
 	GitRef        string
-	FlakeOutput   string
-	FlakeURI      string
-	Image         string
 	BuildStrategy api.BuildStrategy
 	BuildConfig   *api.BuildConfig
 }
@@ -99,45 +93,33 @@ type EnhancedServiceFormCancelledMsg struct{}
 // NewEnhancedAddServiceForm creates a new enhanced add service form.
 // Implements Requirement 1.1 - Display build strategy selection field.
 func NewEnhancedAddServiceForm(appName string, client api.Client) EnhancedAddServiceFormModel {
-	// Initialize basic text inputs
+	// Initialize basic text inputs (simplified: only name, git repo, git ref)
 	nameInput := textinput.New()
 	nameInput.Placeholder = "my-service"
 	nameInput.Focus()
 
 	gitRepoInput := textinput.New()
-	gitRepoInput.Placeholder = "github.com/owner/repo"
+	gitRepoInput.Placeholder = "https://github.com/owner/repo"
 
 	gitRefInput := textinput.New()
 	gitRefInput.Placeholder = "main (default)"
-
-	flakeOutputInput := textinput.New()
-	flakeOutputInput.Placeholder = "packages.x86_64-linux.default"
-
-	flakeURIInput := textinput.New()
-	flakeURIInput.Placeholder = "github:owner/repo#output"
-
-	imageInput := textinput.New()
-	imageInput.Placeholder = "docker.io/postgres:16"
 
 	// Initialize form state with defaults
 	formState := NewAddServiceFormState()
 
 	m := EnhancedAddServiceFormModel{
-		appName:          appName,
-		mode:             AddServiceModeForm,
-		formState:        formState,
-		nameInput:        nameInput,
-		gitRepoInput:     gitRepoInput,
-		gitRefInput:      gitRefInput,
-		flakeOutputInput: flakeOutputInput,
-		flakeURIInput:    flakeURIInput,
-		imageInput:       imageInput,
-		strategyFields:   []textinput.Model{},
+		appName:             appName,
+		mode:                AddServiceModeForm,
+		formState:           formState,
+		nameInput:           nameInput,
+		gitRepoInput:        gitRepoInput,
+		gitRefInput:         gitRefInput,
+		strategyFields:      []textinput.Model{},
 		strategyFieldLabels: []string{},
-		focused:          0,
-		apiClient:        client,
-		submitted:        false,
-		cancelled:        false,
+		focused:             0,
+		apiClient:           client,
+		submitted:           false,
+		cancelled:           false,
 
 		titleStyle: lipgloss.NewStyle().
 			Bold(true).
@@ -209,8 +191,8 @@ func (m *EnhancedAddServiceFormModel) updateStrategyFields() {
 		m.strategyFieldLabels[i] = field.Label
 	}
 
-	// Calculate total fields: 6 basic + 2 (strategy, build type) + strategy-specific
-	m.totalFields = 8 + len(m.strategyFields)
+	// Calculate total fields: 3 basic (name, git repo, git ref) + 2 (strategy, build type) + strategy-specific
+	m.totalFields = 5 + len(m.strategyFields)
 }
 
 // populateStrategyFieldsFromConfig populates strategy fields from BuildConfig.
@@ -293,9 +275,13 @@ func (m EnhancedAddServiceFormModel) Update(msg tea.Msg) (EnhancedAddServiceForm
 		case "shift+tab", "up":
 			return m.prevField()
 
+		case "ctrl+s":
+			// Ctrl+S to submit form (works from any field)
+			return m.submitForm()
+
 		case "enter":
 			// If on strategy field, open strategy selector
-			if m.focused == 6 {
+			if m.focused == 3 {
 				m.mode = AddServiceModeStrategySelect
 				m.strategySelector = NewBuildStrategySelectorModel()
 				m.strategySelector.SetSelected(m.formState.BuildStrategy)
@@ -303,7 +289,7 @@ func (m EnhancedAddServiceFormModel) Update(msg tea.Msg) (EnhancedAddServiceForm
 				return m, nil
 			}
 			// If on build type field, open build type selector
-			if m.focused == 7 {
+			if m.focused == 4 {
 				// Only allow selection if build type is editable
 				if IsBuildTypeEditable(m.formState.BuildStrategy) {
 					m.mode = AddServiceModeBuildTypeSelect
@@ -311,8 +297,12 @@ func (m EnhancedAddServiceFormModel) Update(msg tea.Msg) (EnhancedAddServiceForm
 				}
 				return m, nil
 			}
-			// Otherwise submit form
-			return m.submitForm()
+			// If on a strategy-specific field (index >= 5), submit form
+			if m.focused >= 5 {
+				return m.submitForm()
+			}
+			// For text input fields (0-2), Enter moves to next field
+			return m.nextField()
 
 		case "esc":
 			m.cancelled = true
@@ -320,9 +310,10 @@ func (m EnhancedAddServiceFormModel) Update(msg tea.Msg) (EnhancedAddServiceForm
 				return EnhancedServiceFormCancelledMsg{}
 			}
 
-		// Keyboard shortcuts (Requirements 14.5, 14.6)
-		case "d", "D":
-			// D for detect - only if git repo is provided
+		// Keyboard shortcuts using Ctrl to avoid interfering with text input
+		// (Requirements 14.5, 14.6)
+		case "ctrl+d":
+			// Ctrl+D for detect - only if git repo is provided
 			if m.gitRepoInput.Value() != "" {
 				m.mode = AddServiceModeDetection
 				m.detectionModel = NewDetectionResultsModel(m.apiClient, m.gitRepoInput.Value())
@@ -330,8 +321,8 @@ func (m EnhancedAddServiceFormModel) Update(msg tea.Msg) (EnhancedAddServiceForm
 			}
 			return m, nil
 
-		case "p", "P":
-			// P for preview - only if strategy is selected
+		case "ctrl+p":
+			// Ctrl+P for preview - only if strategy is selected and git repo provided
 			if m.formState.BuildStrategy != "" && m.gitRepoInput.Value() != "" {
 				m.mode = AddServiceModePreview
 				m.previewModel = NewPreviewModel(m.apiClient, m.gitRepoInput.Value(), m.formState.BuildStrategy, m.buildConfigFromFields())
@@ -339,8 +330,8 @@ func (m EnhancedAddServiceFormModel) Update(msg tea.Msg) (EnhancedAddServiceForm
 			}
 			return m, nil
 
-		case "t", "T":
-			// T for templates
+		case "ctrl+t":
+			// Ctrl+T for templates
 			m.mode = AddServiceModeTemplates
 			m.templateSelector = NewTemplateSelectorModel()
 			m.templateSelector.SetFocused(true)
@@ -521,17 +512,11 @@ func (m *EnhancedAddServiceFormModel) blurCurrentField() {
 		m.gitRepoInput.Blur()
 	case 2:
 		m.gitRefInput.Blur()
-	case 3:
-		m.flakeOutputInput.Blur()
-	case 4:
-		m.flakeURIInput.Blur()
-	case 5:
-		m.imageInput.Blur()
-	case 6, 7:
+	case 3, 4:
 		// Strategy and build type are not text inputs
 	default:
 		// Strategy-specific fields
-		idx := m.focused - 8
+		idx := m.focused - 5
 		if idx >= 0 && idx < len(m.strategyFields) {
 			m.strategyFields[idx].Blur()
 		}
@@ -547,17 +532,11 @@ func (m *EnhancedAddServiceFormModel) focusCurrentField() {
 		m.gitRepoInput.Focus()
 	case 2:
 		m.gitRefInput.Focus()
-	case 3:
-		m.flakeOutputInput.Focus()
-	case 4:
-		m.flakeURIInput.Focus()
-	case 5:
-		m.imageInput.Focus()
-	case 6, 7:
+	case 3, 4:
 		// Strategy and build type are not text inputs - no focus needed
 	default:
 		// Strategy-specific fields
-		idx := m.focused - 8
+		idx := m.focused - 5
 		if idx >= 0 && idx < len(m.strategyFields) {
 			m.strategyFields[idx].Focus()
 		}
@@ -574,17 +553,11 @@ func (m *EnhancedAddServiceFormModel) updateFocusedInput(msg tea.Msg) tea.Cmd {
 		m.gitRepoInput, cmd = m.gitRepoInput.Update(msg)
 	case 2:
 		m.gitRefInput, cmd = m.gitRefInput.Update(msg)
-	case 3:
-		m.flakeOutputInput, cmd = m.flakeOutputInput.Update(msg)
-	case 4:
-		m.flakeURIInput, cmd = m.flakeURIInput.Update(msg)
-	case 5:
-		m.imageInput, cmd = m.imageInput.Update(msg)
-	case 6, 7:
+	case 3, 4:
 		// Strategy and build type don't need text input updates
 	default:
 		// Strategy-specific fields
-		idx := m.focused - 8
+		idx := m.focused - 5
 		if idx >= 0 && idx < len(m.strategyFields) {
 			m.strategyFields[idx], cmd = m.strategyFields[idx].Update(msg)
 		}
@@ -657,9 +630,6 @@ func (m EnhancedAddServiceFormModel) submitForm() (EnhancedAddServiceFormModel, 
 			Name:          m.nameInput.Value(),
 			GitRepo:       m.gitRepoInput.Value(),
 			GitRef:        m.gitRefInput.Value(),
-			FlakeOutput:   m.flakeOutputInput.Value(),
-			FlakeURI:      m.flakeURIInput.Value(),
-			Image:         m.imageInput.Value(),
 			BuildStrategy: m.formState.BuildStrategy,
 			BuildConfig:   buildConfig,
 		}
@@ -682,37 +652,18 @@ func (m *EnhancedAddServiceFormModel) validate() error {
 		return err
 	}
 
-	// At least one source must be provided
+	// Git repo is required
 	gitRepo := m.gitRepoInput.Value()
-	flakeURI := m.flakeURIInput.Value()
-	image := m.imageInput.Value()
-
-	if gitRepo == "" && flakeURI == "" && image == "" {
+	if strings.TrimSpace(gitRepo) == "" {
 		return &FormValidationError{
-			Field:   "Source",
-			Message: "at least one source (Git Repo, Flake URI, or Image) is required",
+			Field:   "Git Repo",
+			Message: "is required",
 		}
 	}
 
-	// Validate git repo if provided
-	if gitRepo != "" {
-		if err := ValidateGitRepoURL(gitRepo); err != nil {
-			return err
-		}
-	}
-
-	// Validate flake URI if provided
-	if flakeURI != "" {
-		if err := ValidateFlakeURI(flakeURI); err != nil {
-			return err
-		}
-	}
-
-	// Validate image if provided
-	if image != "" {
-		if err := ValidateImageRef(image); err != nil {
-			return err
-		}
+	// Validate git repo URL
+	if err := ValidateGitRepoURL(gitRepo); err != nil {
+		return err
 	}
 
 	return nil
@@ -750,16 +701,13 @@ func (m EnhancedAddServiceFormModel) renderForm() string {
 	// Name field (required)
 	m.renderField(&b, 0, "Name *", m.nameInput.View())
 
-	// Source section
+	// Git source section
 	b.WriteString("\n")
-	b.WriteString(m.sectionStyle.Render("─── Source (choose one) ───"))
+	b.WriteString(m.sectionStyle.Render("─── Git Source ───"))
 	b.WriteString("\n\n")
 
-	m.renderField(&b, 1, "Git Repo", m.gitRepoInput.View())
+	m.renderField(&b, 1, "Git Repo *", m.gitRepoInput.View())
 	m.renderField(&b, 2, "Git Ref", m.gitRefInput.View())
-	m.renderField(&b, 3, "Flake Output", m.flakeOutputInput.View())
-	m.renderField(&b, 4, "Flake URI", m.flakeURIInput.View())
-	m.renderField(&b, 5, "Image", m.imageInput.View())
 
 	// Build Configuration section
 	b.WriteString("\n")
@@ -768,20 +716,20 @@ func (m EnhancedAddServiceFormModel) renderForm() string {
 
 	// Strategy field (Requirement 1.1)
 	strategyValue := fmt.Sprintf("[%s]", m.formState.BuildStrategy)
-	if m.focused == 6 {
+	if m.focused == 3 {
 		strategyValue = m.focusedStyle.Render(strategyValue + " ▼")
 	}
-	m.renderField(&b, 6, "Strategy", strategyValue)
+	m.renderField(&b, 3, "Strategy", strategyValue)
 
 	// Build Type field (Requirement 2.6)
 	buildTypeValue := fmt.Sprintf("[%s]", m.formState.BuildType)
 	if !IsBuildTypeEditable(m.formState.BuildStrategy) {
 		// Show as disabled for dockerfile/nixpacks (Requirement 2.8)
 		buildTypeValue = m.disabledStyle.Render(buildTypeValue + " (auto)")
-	} else if m.focused == 7 {
+	} else if m.focused == 4 {
 		buildTypeValue = m.focusedStyle.Render(buildTypeValue + " ▼")
 	}
-	m.renderField(&b, 7, "Build Type", buildTypeValue)
+	m.renderField(&b, 4, "Build Type", buildTypeValue)
 
 	// Strategy-specific fields (Requirements 2.1, 2.2, 2.3, 2.4)
 	if len(m.strategyFields) > 0 {
@@ -790,7 +738,7 @@ func (m EnhancedAddServiceFormModel) renderForm() string {
 		b.WriteString("\n\n")
 
 		for i, field := range m.strategyFields {
-			m.renderField(&b, 8+i, m.strategyFieldLabels[i], field.View())
+			m.renderField(&b, 5+i, m.strategyFieldLabels[i], field.View())
 		}
 	}
 
@@ -812,21 +760,21 @@ func (m EnhancedAddServiceFormModel) renderForm() string {
 		b.WriteString(m.errorStyle.Render("Error: " + m.err.Error()))
 	}
 
-	// Shortcuts (Requirements 14.5, 14.6)
+	// Shortcuts (Requirements 14.5, 14.6) - using Ctrl+ to avoid interfering with text input
 	b.WriteString("\n\n")
 	shortcuts := []string{}
 	if m.gitRepoInput.Value() != "" {
-		shortcuts = append(shortcuts, m.shortcutStyle.Render("[D]")+" Detect")
+		shortcuts = append(shortcuts, m.shortcutStyle.Render("[Ctrl+D]")+" Detect")
 	}
 	if m.formState.BuildStrategy != "" && m.gitRepoInput.Value() != "" {
-		shortcuts = append(shortcuts, m.shortcutStyle.Render("[P]")+" Preview")
+		shortcuts = append(shortcuts, m.shortcutStyle.Render("[Ctrl+P]")+" Preview")
 	}
-	shortcuts = append(shortcuts, m.shortcutStyle.Render("[T]")+" Templates")
+	shortcuts = append(shortcuts, m.shortcutStyle.Render("[Ctrl+T]")+" Templates")
 	b.WriteString(strings.Join(shortcuts, "  "))
 
 	// Help
 	b.WriteString("\n\n")
-	b.WriteString(m.helpStyle.Render("tab/↓ next • shift+tab/↑ prev • enter submit/select • esc cancel"))
+	b.WriteString(m.helpStyle.Render("tab/↓ next • shift+tab/↑ prev • Ctrl+S submit • esc cancel"))
 
 	return m.containerStyle.Render(b.String())
 }
