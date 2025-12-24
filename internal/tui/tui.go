@@ -460,19 +460,12 @@ func (m Model) createServiceFromEnhancedForm(msg EnhancedServiceFormSubmittedMsg
 			BuildConfig:   msg.BuildConfig,
 		}
 
-		// Set source based on which field is provided
+		// Set git source
 		if msg.GitRepo != "" {
 			req.GitRepo = msg.GitRepo
 			if msg.GitRef != "" {
 				req.GitRef = msg.GitRef
 			}
-			if msg.FlakeOutput != "" {
-				req.FlakeOutput = msg.FlakeOutput
-			}
-		} else if msg.FlakeURI != "" {
-			req.FlakeURI = msg.FlakeURI
-		} else if msg.Image != "" {
-			req.Image = msg.Image
 		}
 
 		service, err := m.apiClient.CreateService(ctx, msg.AppName, req)
@@ -1189,8 +1182,10 @@ func (m Model) handleOverlayUpdate(msg tea.Msg, cmds []tea.Cmd) (tea.Model, tea.
 		serviceUpdatedMsg, serviceUpdateErrorMsg,
 		serviceDeployedMsg, serviceDeployErrorMsg,
 		secretCreatedMsg, secretCreateErrorMsg,
-		secretDeletedMsg, secretDeleteErrorMsg:
-		// These are API response messages - process them in the main Update function
+		secretDeletedMsg, secretDeleteErrorMsg,
+		EnhancedServiceFormSubmittedMsg, EnhancedServiceFormCancelledMsg,
+		EditServiceFormSubmittedMsg, EditServiceFormCancelledMsg:
+		// These are API response messages or form submission messages - process them in the main Update function
 		// by clearing the overlay and re-calling Update
 		m.overlay = OverlayNone
 		m.loading = false
